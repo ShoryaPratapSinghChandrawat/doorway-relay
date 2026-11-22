@@ -125,3 +125,4 @@ There is no production API start/build package, service/container definition, ap
 - [Test/verification record](docs/TESTING.md)
 - [Human visual review steps](docs/HUMAN_VISUAL_REVIEW.md)
 - [Submission text, friction log, and demo kit](submission/)
+- [Contributing guide](CONTRIBUTING.md)
