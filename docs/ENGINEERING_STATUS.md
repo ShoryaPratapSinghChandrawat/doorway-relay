@@ -97,7 +97,8 @@ Base commit: `94c734e` (`Link contributor guidance from project README`)
 | `470e1e2` | `fix(client): display Ring source label accurately, clarify WHEP ICE copy, and guard malformed JSON` |
 | `bf84e10` | `test: add security, concurrency, cookie, rate-limit, and webhook regression tests` |
 | `872f418` | `chore(deps): resolve npm audit advisories via semver lockfile update` |
-| *(this commit)* | `docs: add ENGINEERING_STATUS.md and align README, deployment, migration, and security docs` |
+| `dbab228` | `docs: add ENGINEERING_STATUS.md, align docs/showcase, and fix local file:/// links` |
+| *(head)* | `docs: record verified Application CI run URL in ENGINEERING_STATUS.md` |
 
 ## 6. Verification and CI evidence (2026-12-04)
 
@@ -111,7 +112,7 @@ Base commit: `94c734e` (`Link contributor guidance from project README`)
 - **Local simulator smoke:** `npm run simulate:ring -- button_press` and `motion_detected` (canonical `attributes.sub_type`) against loopback Express server returned HTTP `200 accepted` (2 `ring_simulated` events with `is_synthetic=0`, 2 receipts, 0 FK violations).
 - **Offline probe guard:** `RING_ACCESS_TOKEN= RING_EVENT_SOURCE=ring_playground RING_HISTORY_DEVICE_ID= npm run ring:probe` exited 1 (`No Playground token is configured`) with zero network calls.
 - **Secret heuristic:** `node scripts/secret-scan.mjs` — PASS (0 high-confidence matches; heuristic only, not a dedicated scanner).
-- **GitHub Actions Application CI:** See latest run status for `.github/workflows/ci.yml` after push to `origin arena/abc7b955-doorway-relay` (reported in final closeout).
+- **GitHub Actions Application CI:** **PASS** on `dbab228` in 44s — <https://github.com/ShoryaPratapSinghChandrawat/doorway-relay/actions/runs/47276025710> (all steps passed: Checkout, Setup Node 22, Node `>=22.12 <23` check, plain `npm ci`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, SQLite migration/FK/integrity smoke test, `node scripts/secret-scan.mjs`). Minor GitHub runner annotation noted: `actions/checkout@v4` and `actions/setup-node@v4` emit a Node 20 runner deprecation warning (the application job itself uses Node 22).
 
 ## 7. Blocked live Ring prerequisites & owner decisions
 
