@@ -3,7 +3,7 @@
 **Last updated:** 2026-12-04  
 **Repository:** `ShoryaPratapSinghChandrawat/doorway-relay`  
 **Target milestone:** Secure, reliable local single-workspace application with safely gated Ring integrations.  
-**Disposition:** Local engineering candidate with offline Node 22 application CI and expanded regression coverage. **Not** Ring-verified, **not** formally audited/certified, and **not** production-deployed.
+**Disposition:** Local & single-instance container engineering candidate with compiled API server (`server/dist/`), SPA static serving, WAL-safe SQLite backup CLI, Railway Docker packaging, offline Node 22 application CI, and expanded regression coverage. **Not** Ring-verified, **not** formally audited/certified, and **not** automatically deployed to Railway from this workspace.
 
 > **Branch note:** This session works on the fixed branch `arena/abc7b955-doorway-relay` branched from `main` at `94c734e36404a3458ece56ccae9aef1d4087a019`. No commit was made to `main`, and no PR, merge, deployment, or external Ring request was executed.
 
@@ -98,43 +98,45 @@ Base commit: `94c734e` (`Link contributor guidance from project README`)
 | `bf84e10` | `test: add security, concurrency, cookie, rate-limit, and webhook regression tests` |
 | `872f418` | `chore(deps): resolve npm audit advisories via semver lockfile update` |
 | `dbab228` | `docs: add ENGINEERING_STATUS.md, align docs/showcase, and fix local file:/// links` |
-| *(head)* | `docs: record verified Application CI run URL in ENGINEERING_STATUS.md` |
+| `4244bf1` | `docs: record verified Application CI run URL in ENGINEERING_STATUS.md` |
+| *(Railway pass)* | Compiled production server build (`server/tsconfig.build.json`), static SPA serving, `TRUST_PROXY` + `RAILWAY_PUBLIC_DOMAIN` fallback + aggregated startup errors, `ringApiLimiter`, constant-time dummy `scrypt` login check, expired session cleanup, WAL-safe `db:backup` CLI, `Dockerfile` + `scripts/docker-entrypoint.sh` + `.dockerignore` + `railway.json`, CI Docker smoke job, and updated deployment docs. |
 
 ## 6. Verification and CI evidence (2026-12-04)
 
 - **Lint:** `npm run lint` — PASS (0 warnings).
 - **Typecheck:** `npm run typecheck` — PASS (server & client).
-- **Tests:** `npm test` — PASS (**26 files / 154 tests**, up from 137 baseline; +17 regression tests, 0 skipped/weakened).
-- **Build:** `npm run build` — PASS (Vite 8.3.4, 1,948 modules; client bundle only: `dist/index.html` 0.53 kB, CSS 32.19 kB, JS 355.27 kB).
+- **Tests:** `npm test` — PASS (**26 files / 158 tests**, up from 137 baseline; +21 regression tests, 0 skipped/weakened).
+- **Build:** `npm run build` — PASS (compiles Express server & CLI to `server/dist/` excluding tests, plus Vite 8.3.4 client bundle: 1,948 modules; `dist/index.html` 0.53 kB, CSS 32.19 kB, JS 355.27 kB).
+- **Compiled production server smoke:** `node server/dist/index.js` with `NODE_ENV=production`, `TRUST_PROXY=1`, `RAILWAY_PUBLIC_DOMAIN` — PASS (`/api/health` 200, `/` and `/handoffs/*` SPA fallback with `no-cache`, hashed `/assets/*.js` with `immutable`, missing `/assets/*` & `/api/*` JSON `404`, `registrationOpen: true`, `HttpOnly; Secure; SameSite=Lax` cookie, aggregated startup errors without secret values, live online `db:backup:prod`, graceful `SIGTERM`).
 - **Dependency audit:** `npm audit --audit-level=low` — PASS (**0 vulnerabilities**, down from 13).
-- **SQLite migration smoke:** `npm run db:migrate` twice on fresh temp DB — PASS (migrations 1, 2, 3 applied once; repeat idempotent; 0 FK violations; `integrity_check=ok`).
+- **SQLite migration smoke:** `npm run db:migrate:prod` twice on fresh temp DB — PASS (migrations 1, 2, 3 applied once; repeat idempotent; 0 FK violations; `integrity_check=ok`).
 - **Demo seed & prod guard:** `npm run seed:demo` created 3 users and 8 synthetic events (`is_synthetic=1`); `NODE_ENV=production npm run seed:demo` exited non-zero without creating DB.
 - **Local simulator smoke:** `npm run simulate:ring -- button_press` and `motion_detected` (canonical `attributes.sub_type`) against loopback Express server returned HTTP `200 accepted` (2 `ring_simulated` events with `is_synthetic=0`, 2 receipts, 0 FK violations).
 - **Offline probe guard:** `RING_ACCESS_TOKEN= RING_EVENT_SOURCE=ring_playground RING_HISTORY_DEVICE_ID= npm run ring:probe` exited 1 (`No Playground token is configured`) with zero network calls.
 - **Secret heuristic:** `node scripts/secret-scan.mjs` — PASS (0 high-confidence matches; heuristic only, not a dedicated scanner).
-- **GitHub Actions Application CI:** **PASS** on `dbab228` in 44s — <https://github.com/ShoryaPratapSinghChandrawat/doorway-relay/actions/runs/47276025710> (all steps passed: Checkout, Setup Node 22, Node `>=22.12 <23` check, plain `npm ci`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, SQLite migration/FK/integrity smoke test, `node scripts/secret-scan.mjs`). Minor GitHub runner annotation noted: `actions/checkout@v4` and `actions/setup-node@v4` emit a Node 20 runner deprecation warning (the application job itself uses Node 22).
+- **GitHub Actions Application CI:** Prior run on `4244bf1` passed in 32s (<https://github.com/ShoryaPratapSinghChandrawat/doorway-relay/actions/runs/47276181394>); workflow updated to also smoke-test the compiled production server, online SQLite backup CLI, and Railway `Dockerfile` container build with a root-owned mounted `/data` volume.
 
 ## 7. Blocked live Ring prerequisites & owner decisions
 
 All items below remain **BLOCKED** pending explicit owner input/authorization:
 
-1. Live Ring credentials and authorized Ring Developer Playground / device access (local `.env` only; never paste into chat/commits).
+1. Live Ring credentials and authorized Ring Developer Playground / device access (local `.env` or Railway service variables only; never paste into chat/commits).
 2. Real, privacy-reviewed, redacted `npm run ring:probe` report (devices + Event History) to unblock Event History adapter design and `ring_playground_recorded` provenance.
 3. Explicit owner approval before enabling History Sync (remains HTTP `409` fail-closed).
 4. Explicit owner approval and execution of a real browser WHEP session plus human visual review confirming mandatory Ring watermark visibility (`docs/HUMAN_VISUAL_REVIEW.md`).
 5. Official confirmation of Ring's unpublished inbound Token Exchange callback body/headers/acknowledgement before enabling `RING_TOKEN_EXCHANGE_ROUTE_ENABLED`.
-6. Explicit owner decision on public deployment, production API build/start packaging, container/service definition, managed secret store, TLS ingress, and durable SQLite backup/restore tooling.
+6. Owner execution of the Railway deployment using `railway.json` / `Dockerfile` with a mounted `/data` volume (`numReplicas: 1`), `SESSION_SECRET`, `TOKEN_ENCRYPTION_KEY`, and public domain (`docs/DEPLOYMENT.md`).
 7. Investigation of the GitHub Pages deployment failure on `main` (`Deploy to GitHub Pages Showcase` run `45053537047`).
 8. Any future license, copyright, or third-party asset/integration rights changes (`LICENSE` MIT held by Shorya Pratap Singh Chandrawat preserved unchanged).
 
 ## 8. Remaining risks & highest-value next work
 
-- **No production server packaging or operations path:** `npm run build` compiles the Vite client only; there is no compiled API artifact, `npm start`, service supervisor, or tested SQLite backup/restore script.
 - **No real-browser E2E/visual verification:** UI & keyboard navigation are tested in jsdom, not Chromium/Playwright; CSS responsive breakpoints and live Ring watermark visibility have not been visually verified in a real browser.
-- **No per-route rate limit on authenticated Ring check/device routes:** Only webhook, token-exchange, auth, and WHEP routes are rate-limited (`server/src/app.ts`).
+- **Scheduled off-host backup retention:** `npm run db:backup` / `db:backup:prod` creates verified online WAL-safe backups, but off-volume shipping and retention remain operator-managed.
 - **SQLite file encryption & key management:** Only `ring_tokens` columns are encrypted; losing `TOKEN_ENCRYPTION_KEY` orphans stored Ring tokens.
+- **Single-instance limit:** SQLite plus in-memory rate limits, Playground device selection, and active WHEP session require `numReplicas: 1`.
 - **Highest-value next work:**
-  1. Owner runs `npm run ring:probe` with a short-lived Playground token and supplies the reviewed redacted report.
-  2. Owner completes a real browser visual + WHEP watermark check following `docs/HUMAN_VISUAL_REVIEW.md`.
-  3. Add a production server build/start script and automated SQLite online-backup/restore drill if transitioning beyond local demo usage.
+  1. Deploy the branch to Railway following `docs/DEPLOYMENT.md` (`SESSION_SECRET`, `TOKEN_ENCRYPTION_KEY`, `/data` volume, public domain) and register the first coordinator account.
+  2. Run `npm run ring:probe` with a short-lived Playground token and supply the reviewed redacted report so Event History parsing/Sync can be implemented on real evidence.
+  3. Complete a real browser visual + WHEP watermark check following `docs/HUMAN_VISUAL_REVIEW.md`.
   4. Resolve the GitHub Pages deployment step failure on `main` after inspecting repo Pages settings/logs.

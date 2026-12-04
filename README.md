@@ -52,7 +52,7 @@ Requirements: Node.js **22.x** (`>=22.12 <23`) and npm **10 or newer**. **Node 2
 |---|---|---|---|---|
 | `MANUAL` | `manual` | Human-created tasks and the handoff lifecycle (**Manual**). | Local API/UI/SQLite tests, including persistence and concurrency. | Not Ring evidence. |
 | `LOCAL_SIMULATOR` | `ring_simulated` | Doorway Relay's own signed local fixture (**Local · Simulated**). Seeded rows also display **Synthetic demo data** (`isSynthetic: true`). | Synthetic local unit/workflow/smoke tests. | Not Ring-issued and not the Ring Developer Playground. |
-| `MOCK` | *(test-only)* | Mocked HTTP responses and injected fake `RTCPeerConnection` inside Vitest. | Hermetic test suite (**26 files / 154 tests**); blocks unmocked non-loopback fetch/HTTP. | Never persisted; not live provider proof. |
+| `MOCK` | *(test-only)* | Mocked HTTP responses and injected fake `RTCPeerConnection` inside Vitest. | Hermetic test suite (**26 files / 158 tests**); blocks unmocked non-loopback fetch/HTTP. | Never persisted; not live provider proof. |
 | `RING_PLAYGROUND_UNVERIFIED` | `ring_playground` | Authenticated device listing/selection, safe status, optional devices-first probe, and a receive-only WHEP session relay/display (**Playground · Simulated**). | Mocked HTTP tests, fake peer connection, local React tests. No real probe report is present here. | No real Ring response/report was inspected and no real browser WHEP session, video, or event was verified here. WHEP does not create inbox entries. |
 | `RING_LIVE` | `ring_live` | Ring-HMAC webhook path and opt-in legacy History parser (**Ring · Live**). | Mocked/local route and parser tests only. | No live webhook signature/event or History compatibility result has been verified here. |
 | `UNVERIFIED` | `ring_playground_recorded` *(reserved)* / gated flags | Reserved for a future report-reviewed History adapter; also covers disabled Token Exchange callback (`503`) and blocked History Sync (`409`). | Fail-closed route tests only. | Not implemented or persisted; no Sync. |
@@ -97,19 +97,39 @@ This sends a signed local fixture to `/api/ring/webhook` using `RING_SIMULATOR_H
 - `npm test` — API, Ring adapter, lifecycle, and UI tests; Ring/WHEP HTTP tests use mocks only.
 - `npm run lint` — ESLint.
 - `npm run typecheck` — TypeScript checks for server and client.
-- `npm run build` — typecheck and production client bundle; it does not build/package a production API server.
-- `npm run db:migrate` — apply versioned SQLite migrations.
+- `npm run build` — typecheck, compile Express API server (`server/dist/`), and build the Vite production client bundle (`dist/`).
+- `npm run build:server` — compile the Express API and CLI scripts to `server/dist/`.
+- `npm run build:client` — build the Vite production client bundle to `dist/`.
+- `npm start` — run the compiled production server (`node server/dist/index.js`), automatically serving `dist/` SPA assets when present.
+- `npm run db:migrate` / `npm run db:migrate:prod` — apply versioned SQLite migrations (dev via `tsx` / prod via compiled JS).
+- `npm run db:backup` / `npm run db:backup:prod` — create and verify an online WAL-safe SQLite backup (`PRAGMA integrity_check` + `foreign_key_check`).
 - `npm run seed:demo` — insert clearly marked synthetic demo data; blocked in production.
 - `npm run simulate:ring` — send a signed local simulated event.
 - `npm run ring:probe` — owner-run, authenticated and redacting Playground probe; no real request was made by this agent.
 
+## Deploy to Railway (single-instance Docker + SQLite volume)
+
+The repository includes a multi-stage Node 22 [`Dockerfile`](Dockerfile), [`scripts/docker-entrypoint.sh`](scripts/docker-entrypoint.sh), [`.dockerignore`](.dockerignore), and [`railway.json`](railway.json) configured for a **single-replica** (`numReplicas: 1`) deployment with health check `/api/health`.
+
+1. Attach a persistent **Railway Volume** mounted at `/data` (SQLite runs at `/data/doorway-relay.sqlite`).
+2. Generate a public Railway domain (or set your custom bare HTTPS origin in `WEB_ORIGIN`). When `WEB_ORIGIN` is unset, the server automatically derives `https://<RAILWAY_PUBLIC_DOMAIN>`.
+3. Set these required Railway service **Variables** (generate each 64-hex key with `node -p "require('node:crypto').randomBytes(32).toString('hex')"`):
+   - `SESSION_SECRET` — 64 hex characters (32 bytes).
+   - `TOKEN_ENCRYPTION_KEY` — 64 hex characters (32 bytes); store a copy outside the DB backup.
+   - *(Optional)* `WEB_ORIGIN` — exact bare HTTPS origin (no trailing slash/path); overrides `RAILWAY_PUBLIC_DOMAIN`.
+   - *(Optional)* Ring Playground variables: `RING_ACCESS_TOKEN` + `RING_EVENT_SOURCE=ring_playground`. Do **not** set `RING_SIMULATOR_HMAC_KEY` or `RING_TOKEN_EXCHANGE_ROUTE_ENABLED=true` in production (rejected at startup).
+4. The `Dockerfile` sets `NODE_ENV=production`, `HOST=0.0.0.0`, `TRUST_PROXY=1`, and `DATABASE_PATH=/data/doorway-relay.sqlite`; Railway injects `PORT`. On startup the entrypoint ensures `/data` is writable by the non-root `node` user, drops root via `gosu`, runs pending SQLite migrations automatically, and serves both `/api/*` and the built React SPA (`dist/`).
+5. Open your Railway HTTPS URL and click **Create an account** to register the first (and only) login-enabled workspace coordinator (12+ character password). Once created, public registration automatically closes (`403 registration_closed`).
+
+See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for the full Railway checklist, troubleshooting, backup commands, and single-instance / unverified-Ring caveats.
+
 ## Verification and security limits
 
-The latest exact local commands/results and freshness limits are in [`docs/ENGINEERING_STATUS.md`](docs/ENGINEERING_STATUS.md), [`docs/TESTING.md`](docs/TESTING.md), and [`submission/RELEASE_CANDIDATE_REPORT.md`](submission/RELEASE_CANDIDATE_REPORT.md). Offline Node 22 application CI runs via [`.github/workflows/ci.yml`](.github/workflows/ci.yml) using local fixtures and mocks only (separate from the static Pages workflow in [`.github/workflows/pages.yml`](.github/workflows/pages.yml)). Typechecks, mocked tests, client builds, and security heuristics do not establish live Ring access, a real History schema, media compatibility, event ingestion, eligibility, certification, human visual review, or production deployment.
+The latest exact local commands/results and freshness limits are in [`docs/ENGINEERING_STATUS.md`](docs/ENGINEERING_STATUS.md), [`docs/TESTING.md`](docs/TESTING.md), and [`submission/RELEASE_CANDIDATE_REPORT.md`](submission/RELEASE_CANDIDATE_REPORT.md). Offline Node 22 application CI runs via [`.github/workflows/ci.yml`](.github/workflows/ci.yml) using local fixtures and mocks only — including compiled server + Docker container startup smoke checks (separate from the static Pages workflow in [`.github/workflows/pages.yml`](.github/workflows/pages.yml)). Typechecks, mocked tests, container smoke checks, and security heuristics do not establish live Ring access, a real History schema, media compatibility, event ingestion, eligibility, certification, or human visual review.
 
-This is a demo-grade, single-workspace, single-process application backed by SQLite (WAL mode), not a hardened production service. The browser never receives the Playground token. The API uses auth/CSRF/rate-limit/origin/Fetch-Metadata controls, strictly validates SDP and upstream `Location`, bounds requests and JSON responses, keeps selected Playground device and WHEP session state in process memory only, and does not persist media. See [`docs/SECURITY.md`](docs/SECURITY.md), [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), and [`docs/API.md`](docs/API.md).
+This is a single-workspace, single-process application backed by SQLite (WAL mode). The browser never receives the Playground token. The API uses auth/CSRF/rate-limit/origin/Fetch-Metadata controls, constant-time dummy `scrypt` checks on unknown login emails, configurable `TRUST_PROXY` hop counts, strictly validated SDP and upstream `Location`, bounded requests and JSON responses, keeps selected Playground device and WHEP session state in process memory only, and does not persist media. See [`docs/SECURITY.md`](docs/SECURITY.md), [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), and [`docs/API.md`](docs/API.md).
 
-There is no production API start/build package, service/container definition, approved ingress, durable SQLite backup/restore plan, or tested production operations path. No tunnel, public endpoint, deployment, cloud resource, or cost was created. Do not expose the development server.
+Do not run more than one replica against SQLite, do not share the SQLite volume over NFS/network filesystems, and do not expose the Vite development server directly. No live Ring call or cloud deployment was executed automatically from this workspace.
 
 ## Static showcase and repository status
 

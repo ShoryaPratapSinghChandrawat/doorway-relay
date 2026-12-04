@@ -371,8 +371,9 @@ The scoped secret heuristic is `node scripts/secret-scan.mjs`; final counts/scop
 | `npm ls --depth=0` | Pass | All declared direct dependencies resolved; zero missing/extraneous packages. |
 | `npm run lint` | Pass | ESLint `--max-warnings=0`, zero warnings. |
 | `npm run typecheck` | Pass | Both `server/tsconfig.json` and `client/tsconfig.json`. |
-| `npm test` | Pass | **26/26 files, 154/154 tests** (+17 regression tests over 137 baseline; 0 skipped). |
-| `npm run build` | Pass | Vite 8.3.4, 1,948 modules; `dist/index.html` 0.53 kB, CSS 32.19 kB, JS 355.27 kB. Client bundle only (not a production API server package). |
+| `npm test` | Pass | **26/26 files, 158/158 tests** (+21 regression tests over 137 baseline; 0 skipped). Includes static SPA fallback, `TRUST_PROXY` + `ringApiLimiter`, `RAILWAY_PUBLIC_DOMAIN`, aggregated prod config errors, and WAL-safe `backupDatabase()`. |
+| `npm run build` | Pass | Typecheck + compiled Express server (`server/dist/`, tests excluded) + Vite 8.3.4 client bundle (1,948 modules; `dist/index.html` 0.53 kB, CSS 32.19 kB, JS 355.27 kB). |
+| Compiled server production smoke (`node server/dist/index.js`) | Pass | Verified aggregated startup errors (zero secret echo), `db:migrate:prod` idempotency, `GET /api/health` (`200`), `GET /` & `/handoffs/*` SPA fallback (`no-cache`), hashed `/assets/*.js` (`immutable`), missing `/assets/*` & `/api/*` JSON `404`, `registrationOpen: true`, `HttpOnly; Secure; SameSite=Lax` cookie, live `db:backup:prod`, and clean `SIGTERM` shutdown. |
 | Temp SQLite `npm run db:migrate` (twice) | Pass | Applied migrations 1, 2, 3 once; second run idempotent; 0 FK violations; `integrity_check=ok`. |
 | Temp `npm run seed:demo` + prod guard | Pass | Seeded 3 users, 8 synthetic source events (`is_synthetic=1`); `NODE_ENV=production` run blocked before DB creation. |
 | Loopback `npm run simulate:ring` (`button_press` & `motion_detected`) | Pass | Both returned HTTP `200 accepted` (using canonical `attributes.sub_type`); 2 `ring_simulated` events (`is_synthetic=0`), 2 receipts, 0 FK violations. |
