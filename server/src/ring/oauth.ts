@@ -11,6 +11,52 @@ const tokenResponseSchema = z.object({
 
 export const RING_CODE_EXCHANGE_TIMEOUT_MS = 55_000;
 export const RING_TOKEN_REFRESH_TIMEOUT_MS = 12_000;
+const MAX_OAUTH_RESPONSE_BYTES = 2_000_000;
+
+function discardResponseBody(response: FetchResponseLike): void {
+  void response.body?.cancel().catch(() => undefined);
+}
+
+async function readBoundedJson(response: FetchResponseLike, label: string): Promise<unknown> {
+  const advertised = Number(response.headers.get('content-length'));
+  if (Number.isFinite(advertised) && advertised > MAX_OAUTH_RESPONSE_BYTES) {
+    discardResponseBody(response);
+    throw new Error(`${label} response exceeded the size limit.`);
+  }
+  if (!response.body) throw new Error(`${label} response body was empty.`);
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    totalBytes += value.byteLength;
+    if (totalBytes > MAX_OAUTH_RESPONSE_BYTES) {
+      void reader.cancel().catch(() => undefined);
+      throw new Error(`${label} response exceeded the size limit.`);
+    }
+    chunks.push(value);
+  }
+
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error(`${label} response was not valid UTF-8.`);
+  }
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new Error(`${label} response was not valid JSON.`);
+  }
+}
 
 export interface FetchResponseLike {
   ok: boolean;
@@ -51,8 +97,11 @@ export class RingOAuthService {
         redirect: 'error',
         signal,
       });
-      if (!profileResponse.ok) throw new Error(`Ring user-profile request failed with HTTP ${profileResponse.status}.`);
-      const ringAccountId = readRingAccountId(await profileResponse.json());
+      if (!profileResponse.ok) {
+        discardResponseBody(profileResponse);
+        throw new Error(`Ring user-profile request failed with HTTP ${profileResponse.status}.`);
+      }
+      const ringAccountId = readRingAccountId(await readBoundedJson(profileResponse, 'Ring user-profile'));
       if (!ringAccountId) throw new Error('Ring user-profile response did not include the account ID.');
       this.tokenStore.saveUnclaimedPair(tokens, ringAccountId);
       return tokens;
@@ -117,8 +166,11 @@ export class RingOAuthService {
       redirect: 'error',
       ...(signal ? { signal } : {}),
     });
-    if (!response.ok) throw new Error(`Ring OAuth request failed with HTTP ${response.status}.`);
-    const parsed = tokenResponseSchema.safeParse(await response.json());
+    if (!response.ok) {
+      discardResponseBody(response);
+      throw new Error(`Ring OAuth request failed with HTTP ${response.status}.`);
+    }
+    const parsed = tokenResponseSchema.safeParse(await readBoundedJson(response, 'Ring OAuth'));
     if (!parsed.success) throw new Error('Ring OAuth response did not match the expected token shape.');
     return {
       accessToken: parsed.data.access_token,

@@ -256,4 +256,26 @@ describe('Ring token storage and API retry', () => {
 
     await expect(client.getDevices()).rejects.toThrow('size limit');
   });
+
+  it('rejects oversized OAuth token and profile responses before parsing JSON', async () => {
+    db = makeTestDb();
+    const config = makeTestConfig({ ringClientId: 'test-client-id', ringClientSecret: 'test-client-secret' });
+    const store = new RingTokenStore(db, config.tokenEncryptionKey);
+
+    const oversizedTokenOauth = new RingOAuthService(config, store, async () =>
+      new Response(' '.repeat(2_000_001), { status: 200, headers: { 'content-type': 'application/json' } }));
+    await expect(oversizedTokenOauth.exchangeAuthorizationCode('test-code')).rejects.toThrow('size limit');
+    expect(store.getPair()).toBeNull();
+
+    const oversizedProfileOauth = new RingOAuthService(config, store, async (input) => {
+      if (String(input) === config.ringTokenUrl) {
+        return new Response(JSON.stringify({ access_token: 'ok-access', refresh_token: 'ok-refresh', expires_in: 3600 }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('x', { status: 200, headers: { 'content-type': 'application/json', 'content-length': '2000001' } });
+    });
+    await expect(oversizedProfileOauth.exchangeAuthorizationCode('test-code')).rejects.toThrow('size limit');
+    expect(store.getPair()).toBeNull();
+  });
 });

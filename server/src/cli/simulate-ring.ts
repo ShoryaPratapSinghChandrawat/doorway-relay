@@ -25,11 +25,11 @@ const payload = {
   data: {
     id: `${deviceId}_${motionSubType ?? 'button_press'}_${timestamp}`,
     type: eventType,
-    ...(motionSubType ? { subType: motionSubType } : {}),
     attributes: {
       source: deviceId,
       source_type: 'devices',
       timestamp,
+      ...(motionSubType ? { sub_type: motionSubType } : {}),
     },
     relationships: { devices: { links: { self: `/v1/devices/${deviceId}` } } },
   },

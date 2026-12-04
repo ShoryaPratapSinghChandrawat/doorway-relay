@@ -107,6 +107,7 @@ function discardResponseBody(response: Response): void {
 async function readBoundedText(response: Response): Promise<string> {
   const advertised = Number(response.headers.get('content-length'));
   if (Number.isFinite(advertised) && advertised > MAX_RESPONSE_BYTES) {
+    discardResponseBody(response);
     throw new RingPlaygroundError('invalid_response', response.status);
   }
   if (!response.body) return '';

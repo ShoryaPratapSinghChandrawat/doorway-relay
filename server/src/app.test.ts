@@ -501,6 +501,13 @@ describe('HTTP API auth and handoffs', () => {
       .send({ displayName: 'Test Owner', largerText: false, reducedMotion: false });
     expect(response.status).toBe(403);
     expect(response.body.error.code).toBe('origin_rejected');
+
+    const crossSiteWithoutOrigin = await agent.patch('/api/settings')
+      .set('sec-fetch-site', 'cross-site')
+      .set('x-csrf-token', csrfToken)
+      .send({ displayName: 'Attacker Update', largerText: false, reducedMotion: false });
+    expect(crossSiteWithoutOrigin.status).toBe(403);
+    expect(crossSiteWithoutOrigin.body.error.code).toBe('origin_rejected');
   });
 
   it('accepts only the documented time/nonce account-link body and rejects seconds timestamps', async () => {
