@@ -20,6 +20,7 @@ build/
 coverage/
 .nyc_output/
 .vite/
+.wrangler/
 *.tsbuildinfo
 
 # Local logs and secrets accidentally captured in screenshots
