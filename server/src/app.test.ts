@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import type { Db } from './db/index.js';
@@ -937,5 +940,76 @@ describe('HTTP API auth and handoffs', () => {
     const closedDbError = await agent.get('/api/auth/me');
     expect(closedDbError.status).toBe(500);
     expect(closedDbError.body).toEqual({ error: { code: 'internal_error', message: 'Something went wrong. Try again.' } });
+  });
+
+  it('serves built SPA assets with safe caching while keeping /api and missing /assets as 404 JSON', async () => {
+    const staticRoot = mkdtempSync(join(tmpdir(), 'doorway-relay-spa-'));
+    try {
+      mkdirSync(join(staticRoot, 'assets'), { recursive: true });
+      writeFileSync(join(staticRoot, 'index.html'), '<!doctype html><html><body><div id="root"></div></body></html>');
+      writeFileSync(join(staticRoot, 'assets', 'app-abc123.js'), 'console.log("ok");');
+
+      db = makeTestDb();
+      const app = createApp({ db, config: makeTestConfig(), staticDir: staticRoot });
+
+      const rootResponse = await request(app).get('/');
+      expect(rootResponse.status).toBe(200);
+      expect(rootResponse.headers['content-type']).toContain('text/html');
+      expect(rootResponse.headers['cache-control']).toBe('no-cache');
+      expect(rootResponse.text).toContain('<div id="root"></div>');
+
+      const spaRoute = await request(app).get('/handoffs/example-id');
+      expect(spaRoute.status).toBe(200);
+      expect(spaRoute.headers['content-type']).toContain('text/html');
+      expect(spaRoute.headers['cache-control']).toBe('no-cache');
+
+      const assetResponse = await request(app).get('/assets/app-abc123.js');
+      expect(assetResponse.status).toBe(200);
+      expect(assetResponse.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+
+      const missingAsset = await request(app).get('/assets/missing.js');
+      expect(missingAsset.status).toBe(404);
+      expect(missingAsset.body.error.code).toBe('not_found');
+
+      const missingApi = await request(app).get('/api/does-not-exist');
+      expect(missingApi.status).toBe(404);
+      expect(missingApi.body.error.code).toBe('not_found');
+
+      const health = await request(app).get('/api/health');
+      expect(health.status).toBe(200);
+      expect(health.body).toEqual({ status: 'ok' });
+    } finally {
+      rmSync(staticRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('uses configured trustProxy hop count for rate limiting and rate-limits authenticated Ring checks', async () => {
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ data: [] }), { status: 200 }));
+    const { agent, config, csrfToken } = await authenticatedApp({
+      trustProxy: 1,
+      ringAccessToken: 'test-only-rate-limit-token',
+      ringEventSource: 'ring_live',
+    }, fetcher);
+
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      const response = await agent.post('/api/ring/check')
+        .set('x-forwarded-for', '198.51.100.10')
+        .set('origin', config.webOrigin)
+        .set('x-csrf-token', csrfToken);
+      expect(response.status).toBe(200);
+    }
+
+    const limited = await agent.post('/api/ring/check')
+      .set('x-forwarded-for', '198.51.100.10')
+      .set('origin', config.webOrigin)
+      .set('x-csrf-token', csrfToken);
+    expect(limited.status).toBe(429);
+    expect(limited.body.error.code).toBe('rate_limited');
+
+    const distinctClient = await agent.post('/api/ring/check')
+      .set('x-forwarded-for', '198.51.100.11')
+      .set('origin', config.webOrigin)
+      .set('x-csrf-token', csrfToken);
+    expect(distinctClient.status).toBe(200);
   });
 });

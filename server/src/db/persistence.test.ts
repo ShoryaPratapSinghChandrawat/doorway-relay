@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from './index.js';
+import { backupDatabase } from './backup.js';
 import { runMigrations } from './migrate.js';
 import { insertTestUser } from '../test-support.js';
 import { createManualHandoff, getHandoff } from '../domain/handoffs.js';
@@ -104,5 +105,32 @@ describe('SQLite migrations and persistence', () => {
     expect(rawTokenRow.refresh_token_encrypted).not.toContain('restart-refresh-token');
     const decrypted = new RingTokenStore(opened, encryptionKey).getPair();
     expect(decrypted).toMatchObject({ accessToken: 'restart-access-token', refreshToken: 'restart-refresh-token' });
+  });
+
+  it('creates and verifies an online WAL-safe SQLite backup copy', async () => {
+    directory = mkdtempSync(join(tmpdir(), 'doorway-relay-backup-'));
+    const sourcePath = join(directory, 'doorway.sqlite');
+    const backupPath = join(directory, 'backups', 'doorway-backup.sqlite');
+    opened = openDatabase(sourcePath);
+    insertTestUser(opened);
+    const created = createManualHandoff(opened, 'user-owner', {
+      category: 'delivery',
+      summary: 'Verify WAL backup preserves live writes',
+      priority: 'normal',
+      dueAt: null,
+    });
+
+    const result = await backupDatabase(sourcePath, backupPath);
+    expect(result.migrationCount).toBe(3);
+
+    const restored = openDatabase(backupPath, false);
+    try {
+      expect(getHandoff(restored, created.id).summary).toBe('Verify WAL backup preserves live writes');
+    } finally {
+      restored.close();
+    }
+
+    await expect(backupDatabase(':memory:', backupPath)).rejects.toThrow('in-memory');
+    await expect(backupDatabase(sourcePath, sourcePath)).rejects.toThrow('different from the source');
   });
 });

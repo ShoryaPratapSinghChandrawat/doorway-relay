@@ -36,7 +36,7 @@ function makeWorkflowDb(): Db {
 
 function makeWorkflowConfig(): AppConfig {
   return {
-    nodeEnv: 'test', host: '127.0.0.1', port: 3001, webOrigin: 'http://localhost:5173',
+    nodeEnv: 'test', host: '127.0.0.1', port: 3001, trustProxy: 0, webOrigin: 'http://localhost:5173',
     sessionSecret: 's'.repeat(64), tokenEncryptionKey: 'a'.repeat(64), databasePath: ':memory:',
     demoEmail: 'demo@doorway.local', demoPassword: testPassword, simulatorHmacKey: 'simulator-test-key-not-ring',
     ringClientId: null, ringClientSecret: null, ringHmacSigningKey: 'ring-test-key-not-simulator',

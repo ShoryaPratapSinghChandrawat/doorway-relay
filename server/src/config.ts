@@ -2,8 +2,11 @@ import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 
 const nullableText = z.string().trim().optional().transform((value) => value || null);
+const blankToUndefined = (value: unknown): unknown => (typeof value === 'string' && value.trim() === '' ? undefined : value);
 const OFFICIAL_RING_API_ORIGIN = 'https://api.amazonvision.com';
 const OFFICIAL_RING_OAUTH_ORIGIN = 'https://oauth.ring.com';
+const PUBLIC_HOSTNAME_PATTERN = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+const HEX_SECRET_HINT = 'Generate 64-hex (32-byte) keys with: node -p "require(\'node:crypto\').randomBytes(32).toString(\'hex\')"';
 
 function validateRingBaseOrigin(url: URL, variable: string): string {
   if (url.protocol !== 'https:') throw new Error(`${variable} must use HTTPS.`);
@@ -15,35 +18,38 @@ function validateRingBaseOrigin(url: URL, variable: string): string {
 
 const environmentSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  HOST: z.string().trim().min(1).default('127.0.0.1'),
-  PORT: z.coerce.number().int().min(1).max(65_535).default(3001),
-  WEB_ORIGIN: z.url().default('http://localhost:5173'),
+  HOST: z.preprocess(blankToUndefined, z.string().trim().min(1).default('127.0.0.1')),
+  PORT: z.preprocess(blankToUndefined, z.coerce.number().int().min(1).max(65_535).default(3001)),
+  TRUST_PROXY: z.preprocess(blankToUndefined, z.coerce.number().int().min(0).max(5).default(0)),
+  WEB_ORIGIN: z.preprocess(blankToUndefined, z.url().optional()),
+  RAILWAY_PUBLIC_DOMAIN: nullableText,
   SESSION_SECRET: z.string().min(32),
   TOKEN_ENCRYPTION_KEY: nullableText,
-  DATABASE_PATH: z.string().default('./data/doorway-relay.sqlite'),
-  DEMO_EMAIL: z.email().default('demo@doorway.local'),
+  DATABASE_PATH: z.preprocess(blankToUndefined, z.string().trim().min(1).default('./data/doorway-relay.sqlite')),
+  DEMO_EMAIL: z.preprocess(blankToUndefined, z.email().default('demo@doorway.local')),
   DEMO_PASSWORD: nullableText,
   RING_SIMULATOR_HMAC_KEY: nullableText,
   RING_CLIENT_ID: nullableText,
   RING_CLIENT_SECRET: nullableText,
   RING_HMAC_SIGNING_KEY: nullableText,
-  RING_EVENT_SOURCE: z.enum(['ring_live', 'ring_playground']).optional(),
-  RING_API_BASE_URL: z.url().default('https://api.amazonvision.com'),
-  RING_OAUTH_BASE_URL: z.url().default('https://oauth.ring.com'),
+  RING_EVENT_SOURCE: z.preprocess(blankToUndefined, z.enum(['ring_live', 'ring_playground']).optional()),
+  RING_API_BASE_URL: z.preprocess(blankToUndefined, z.url().default('https://api.amazonvision.com')),
+  RING_OAUTH_BASE_URL: z.preprocess(blankToUndefined, z.url().default('https://oauth.ring.com')),
   RING_TOKEN_URL: nullableText,
-  RING_OAUTH_CONTRACT_VERIFIED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
-  RING_TOKEN_EXCHANGE_ROUTE_ENABLED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
+  RING_OAUTH_CONTRACT_VERIFIED: z.preprocess(blankToUndefined, z.enum(['true', 'false']).default('true')).transform((value) => value === 'true'),
+  RING_TOKEN_EXCHANGE_ROUTE_ENABLED: z.preprocess(blankToUndefined, z.enum(['true', 'false']).default('false')).transform((value) => value === 'true'),
   RING_ACCESS_TOKEN: nullableText,
   RING_HISTORY_DEVICE_ID: nullableText,
-  RING_HISTORY_POLLING_ENABLED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
-  RING_POLL_INTERVAL_SECONDS: z.coerce.number().int().min(10).max(86_400).default(60),
-  STALL_THRESHOLD_HOURS: z.coerce.number().int().min(1).max(24 * 30).default(24),
+  RING_HISTORY_POLLING_ENABLED: z.preprocess(blankToUndefined, z.enum(['true', 'false']).default('false')).transform((value) => value === 'true'),
+  RING_POLL_INTERVAL_SECONDS: z.preprocess(blankToUndefined, z.coerce.number().int().min(10).max(86_400).default(60)),
+  STALL_THRESHOLD_HOURS: z.preprocess(blankToUndefined, z.coerce.number().int().min(1).max(24 * 30).default(24)),
 });
 
 export type AppConfig = {
   nodeEnv: 'development' | 'test' | 'production';
   host: string;
   port: number;
+  trustProxy: number;
   webOrigin: string;
   sessionSecret: string;
   tokenEncryptionKey: string | null;
@@ -70,8 +76,11 @@ export type AppConfig = {
 export function parseConfig(input: NodeJS.ProcessEnv | Record<string, string | undefined>): AppConfig {
   const parsed = environmentSchema.safeParse(input);
   if (!parsed.success) {
-    const issueNames = parsed.error.issues.map((issue) => issue.path.join('.')).join(', ');
-    throw new Error(`Invalid environment configuration (${issueNames}). Check the ignored .env file.`);
+    const issueNames = [...new Set(parsed.error.issues.map((issue) => issue.path.join('.')))].join(', ');
+    const hint = parsed.error.issues.some((issue) => issue.path[0] === 'SESSION_SECRET')
+      ? ` ${HEX_SECRET_HINT}`
+      : '';
+    throw new Error(`Invalid environment configuration (${issueNames}). Check your server environment variables or ignored .env file.${hint}`);
   }
 
   const env = parsed.data;
@@ -84,7 +93,18 @@ export function parseConfig(input: NodeJS.ProcessEnv | Record<string, string | u
   if (env.RING_HISTORY_POLLING_ENABLED && env.RING_EVENT_SOURCE !== 'ring_live') {
     throw new Error('RING_HISTORY_POLLING_ENABLED is available only for ring_live; Playground history stays off pending probe review.');
   }
-  const webOriginUrl = new URL(env.WEB_ORIGIN);
+  let resolvedWebOrigin = env.WEB_ORIGIN;
+  if (!resolvedWebOrigin) {
+    if (env.RAILWAY_PUBLIC_DOMAIN) {
+      if (!PUBLIC_HOSTNAME_PATTERN.test(env.RAILWAY_PUBLIC_DOMAIN)) {
+        throw new Error('RAILWAY_PUBLIC_DOMAIN is not a valid hostname. Set WEB_ORIGIN explicitly to your bare HTTPS origin.');
+      }
+      resolvedWebOrigin = `https://${env.RAILWAY_PUBLIC_DOMAIN.toLowerCase()}`;
+    } else {
+      resolvedWebOrigin = 'http://localhost:5173';
+    }
+  }
+  const webOriginUrl = new URL(resolvedWebOrigin);
   const ringApiUrl = new URL(env.RING_API_BASE_URL);
   const ringOauthUrl = new URL(env.RING_OAUTH_BASE_URL);
   const ringApiBaseUrl = validateRingBaseOrigin(ringApiUrl, 'RING_API_BASE_URL');
@@ -103,29 +123,36 @@ export function parseConfig(input: NodeJS.ProcessEnv | Record<string, string | u
     throw new Error('WEB_ORIGIN must be an origin without credentials, path, query, or fragment.');
   }
   if (env.NODE_ENV === 'production') {
+    const productionErrors: string[] = [];
     if (env.RING_SIMULATOR_HMAC_KEY) {
-      throw new Error('Do not enable the local webhook simulator key in production.');
+      productionErrors.push('Do not enable the local webhook simulator key in production.');
     }
     if (webOriginUrl.protocol !== 'https:') {
-      throw new Error('WEB_ORIGIN must use HTTPS in production.');
+      productionErrors.push('WEB_ORIGIN must use HTTPS in production (set WEB_ORIGIN=https://<your-domain> or generate a Railway public domain).');
     }
     if (ringApiBaseUrl !== OFFICIAL_RING_API_ORIGIN) {
-      throw new Error('Production RING_API_BASE_URL must use the documented official Ring API origin.');
+      productionErrors.push('Production RING_API_BASE_URL must use the documented official Ring API origin.');
     }
     if (ringOauthBaseUrl !== OFFICIAL_RING_OAUTH_ORIGIN || ringTokenUrl.origin !== OFFICIAL_RING_OAUTH_ORIGIN) {
-      throw new Error('Production Ring OAuth URLs must use the documented official Ring OAuth origin.');
+      productionErrors.push('Production Ring OAuth URLs must use the documented official Ring OAuth origin.');
     }
     if (!/^[a-f0-9]{64}$/i.test(env.SESSION_SECRET)) {
-      throw new Error('SESSION_SECRET must be 64 hexadecimal characters (32 bytes) in production.');
+      productionErrors.push('SESSION_SECRET must be 64 hexadecimal characters (32 bytes) in production.');
     }
     if (env.DATABASE_PATH === ':memory:' || !isAbsolute(env.DATABASE_PATH)) {
-      throw new Error('DATABASE_PATH must be an absolute path on persistent storage in production.');
+      productionErrors.push('DATABASE_PATH must be an absolute path on persistent storage in production (for example /data/doorway-relay.sqlite).');
     }
     if (env.RING_TOKEN_EXCHANGE_ROUTE_ENABLED) {
-      throw new Error('RING_TOKEN_EXCHANGE_ROUTE_ENABLED must remain false in production until Ring confirms the inbound contract.');
+      productionErrors.push('RING_TOKEN_EXCHANGE_ROUTE_ENABLED must remain false in production until Ring confirms the inbound contract.');
     }
     if (!env.TOKEN_ENCRYPTION_KEY || !/^[a-f0-9]{64}$/i.test(env.TOKEN_ENCRYPTION_KEY) || /replace|placeholder/i.test(env.TOKEN_ENCRYPTION_KEY)) {
-      throw new Error('TOKEN_ENCRYPTION_KEY must be configured as 64 hexadecimal characters (32 bytes) in production.');
+      productionErrors.push('TOKEN_ENCRYPTION_KEY must be configured as 64 hexadecimal characters (32 bytes) in production.');
+    }
+    if (productionErrors.length > 0) {
+      const needsKeyHint = productionErrors.some((message) => message.includes('64 hexadecimal'));
+      throw new Error(
+        `Invalid production environment configuration:\n- ${productionErrors.join('\n- ')}${needsKeyHint ? `\n${HEX_SECRET_HINT}` : ''}`,
+      );
     }
   }
   if (/replace|placeholder/i.test(env.SESSION_SECRET)) {
@@ -145,6 +172,7 @@ export function parseConfig(input: NodeJS.ProcessEnv | Record<string, string | u
     nodeEnv: env.NODE_ENV,
     host: env.HOST,
     port: env.PORT,
+    trustProxy: env.TRUST_PROXY,
     webOrigin: webOriginUrl.origin,
     sessionSecret: env.SESSION_SECRET,
     tokenEncryptionKey: env.TOKEN_ENCRYPTION_KEY,

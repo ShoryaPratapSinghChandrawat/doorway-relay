@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
 import express, { type ErrorRequestHandler, type Express, type NextFunction, type Request, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
@@ -76,7 +78,10 @@ export interface AppDependencies {
   db: Db;
   config: AppConfig;
   fetcher?: typeof fetch;
+  staticDir?: string;
 }
+
+const DUMMY_PASSWORD = hashPassword('doorway-relay-timing-dummy-value');
 
 export interface DoorwayApp extends Express {
   closePlaygroundWhepSessions(): Promise<void>;
@@ -143,9 +148,12 @@ function noStoreResponse(_request: Request, response: Response, next: NextFuncti
   next();
 }
 
-export function createApp({ db, config, fetcher }: AppDependencies): DoorwayApp {
+export function createApp({ db, config, fetcher, staticDir }: AppDependencies): DoorwayApp {
   const app = express() as DoorwayApp;
   app.disable('x-powered-by');
+  if (config.trustProxy > 0) {
+    app.set('trust proxy', config.trustProxy);
+  }
   app.use(helmet({
     contentSecurityPolicy: {
       directives: {
@@ -156,6 +164,7 @@ export function createApp({ db, config, fetcher }: AppDependencies): DoorwayApp 
         formAction: ["'self'"],
         frameAncestors: ["'none'"],
         imgSrc: ["'self'", 'data:'],
+        mediaSrc: ["'self'"],
         objectSrc: ["'none'"],
         scriptSrc: ["'self'"],
         styleSrc: ["'self'", "'unsafe-inline'"],
@@ -180,6 +189,7 @@ export function createApp({ db, config, fetcher }: AppDependencies): DoorwayApp 
   const webhookLimiter = rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: true, legacyHeaders: false, handler: rateLimitHandler });
   const tokenExchangeLimiter = rateLimit({ windowMs: 60_000, limit: 10, standardHeaders: true, legacyHeaders: false, handler: rateLimitHandler });
   const playgroundWhepLimiter = rateLimit({ windowMs: 60_000, limit: 10, standardHeaders: true, legacyHeaders: false, handler: rateLimitHandler });
+  const ringApiLimiter = rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: true, legacyHeaders: false, handler: rateLimitHandler });
   app.post('/api/ring/webhook', webhookLimiter, express.raw({ type: 'application/json', limit: '256kb' }), (request, response) => {
     if (!Buffer.isBuffer(request.body)) throw new ApiError(415, 'content_type_required', 'Send a JSON request body.');
     const source = identifyWebhookSource(request.body, request.header('x-signature'), config);
@@ -356,8 +366,11 @@ export function createApp({ db, config, fetcher }: AppDependencies): DoorwayApp 
       WHERE lower(email) = lower(?) AND login_enabled = 1`).get(input.email) as {
         id: string; email: string; displayName: string; passwordSalt: string | null; passwordHash: string | null; isDemo: number;
       } | undefined;
-    const valid = Boolean(user && user.passwordSalt && user.passwordHash && verifyPassword(input.password, user.passwordSalt, user.passwordHash));
-    if (!valid || !user) throw new ApiError(401, 'credentials_invalid', 'Email or password was not recognized.');
+    const hasStoredPassword = Boolean(user?.passwordSalt && user.passwordHash);
+    const verified = hasStoredPassword && user?.passwordSalt && user.passwordHash
+      ? verifyPassword(input.password, user.passwordSalt, user.passwordHash)
+      : (verifyPassword(input.password, DUMMY_PASSWORD.salt, DUMMY_PASSWORD.hash), false);
+    if (!verified || !user) throw new ApiError(401, 'credentials_invalid', 'Email or password was not recognized.');
     rotateSession(db, config, asApiRequest(request).authSession?.record.sessionHash ?? null, user.id, response);
     response.json({ user: { id: user.id, email: user.email, displayName: user.displayName, isDemo: user.isDemo === 1 } });
   });
@@ -486,7 +499,7 @@ export function createApp({ db, config, fetcher }: AppDependencies): DoorwayApp 
     });
   });
 
-  app.get('/api/ring/playground/devices', requireUser(db), async (_request, response) => {
+  app.get('/api/ring/playground/devices', ringApiLimiter, requireUser(db), async (_request, response) => {
     const result = await fetchPlaygroundDevices();
     response.setHeader('Cache-Control', 'no-store');
     response.json({
@@ -509,7 +522,7 @@ export function createApp({ db, config, fetcher }: AppDependencies): DoorwayApp 
     response.json({ selectedDeviceId: input.id });
   });
 
-  app.post('/api/ring/playground/verify', ...authenticated, async (_request, response) => {
+  app.post('/api/ring/playground/verify', ringApiLimiter, ...authenticated, async (_request, response) => {
     const result = await fetchPlaygroundDevices();
     response.setHeader('Cache-Control', 'no-store');
     response.json({
@@ -567,7 +580,7 @@ export function createApp({ db, config, fetcher }: AppDependencies): DoorwayApp 
     throw new ApiError(409, 'ring_playground_history_shape_unverified', 'Event History sync is disabled until the real Playground response shape is reviewed. Run npm run ring:probe first; no history request was made.');
   });
 
-  app.post('/api/ring/check', ...authenticated, async (_request, response) => {
+  app.post('/api/ring/check', ringApiLimiter, ...authenticated, async (_request, response) => {
     if (!config.ringAccessToken && !ringTokenStore.getPair()) {
       throw new ApiError(409, 'ring_not_configured', 'No Ring API token is available. Add a server-side token or complete verified Ring account linking.');
     }
@@ -580,7 +593,7 @@ export function createApp({ db, config, fetcher }: AppDependencies): DoorwayApp 
     response.json({ status: getRingStatus(db, config), checked: ['user_profile', 'devices'] });
   });
 
-  app.post('/api/ring/account-link', ...authenticated, async (request, response) => {
+  app.post('/api/ring/account-link', ringApiLimiter, ...authenticated, async (request, response) => {
     const input = parseBody(accountLinkSchema, request.body);
     if (!config.ringHmacSigningKey || !config.tokenEncryptionKey) {
       throw new ApiError(503, 'ring_link_not_configured', 'Ring account linking requires server-side HMAC and token-encryption keys.');
@@ -606,6 +619,30 @@ export function createApp({ db, config, fetcher }: AppDependencies): DoorwayApp 
     db.prepare('UPDATE ring_link_state SET linked_at = ?, updated_at = ? WHERE id = 1').run(now, now);
     response.json({ status: 'linked' });
   });
+
+  const resolvedStaticDir = staticDir ? resolve(staticDir) : null;
+  const staticIndexPath = resolvedStaticDir ? join(resolvedStaticDir, 'index.html') : null;
+  if (resolvedStaticDir && staticIndexPath && existsSync(staticIndexPath)) {
+    const assetsSegment = `${sep}assets${sep}`;
+    app.use(express.static(resolvedStaticDir, {
+      index: false,
+      setHeaders: (response, filePath) => {
+        if (filePath.endsWith('.html')) {
+          response.setHeader('Cache-Control', 'no-cache');
+        } else if (filePath.includes(assetsSegment)) {
+          response.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        }
+      },
+    }));
+    app.use((request, response, next) => {
+      if (request.method !== 'GET' && request.method !== 'HEAD') return next();
+      if (request.path === '/api' || request.path.startsWith('/api/') || request.path.startsWith('/assets/')) return next();
+      response.setHeader('Cache-Control', 'no-cache');
+      response.sendFile(staticIndexPath, (error) => {
+        if (error) next(error);
+      });
+    });
+  }
 
   app.use((_request, response) => {
     response.status(404).json({ error: { code: 'not_found', message: 'The requested route was not found.' } });
