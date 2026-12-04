@@ -1,0 +1,88 @@
+name: Application CI
+
+on:
+  push:
+    branches:
+      - main
+      - "agent/**"
+      - "arena/**"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Lint, typecheck, test, and client build (Node 22)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Ordinary CI runs offline with local fixtures and mocks only; never require Ring credentials.
+      CI: "true"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Verify Node.js version satisfies >=22.12 <23
+        run: |
+          node -e "
+            const [major, minor] = process.versions.node.split('.').map(Number);
+            if (major !== 22 || minor < 12) {
+              console.error('Unsupported Node.js version:', process.versions.node);
+              process.exit(1);
+            }
+            console.log('Verified Node.js', process.versions.node);
+          "
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Lint (zero warnings)
+        run: npm run lint
+
+      - name: Typecheck (server and client)
+        run: npm run typecheck
+
+      - name: Run hermetic unit, API, lifecycle, and UI tests
+        run: npm test
+
+      - name: Build production client bundle (does not package API server)
+        run: npm run build
+
+      - name: Smoke-test SQLite migrations and foreign-key integrity
+        run: |
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          DB_PATH="$TMP_DIR/doorway-relay-ci.sqlite"
+          DATABASE_PATH="$DB_PATH" npm run db:migrate
+          DATABASE_PATH="$DB_PATH" npm run db:migrate
+          DATABASE_PATH="$DB_PATH" node --input-type=module -e "
+            import Database from 'better-sqlite3';
+            const db = new Database(process.env.DATABASE_PATH, { readonly: true });
+            const migrations = db.prepare('SELECT version, name FROM schema_migrations ORDER BY version').all();
+            const fk = db.pragma('foreign_key_check');
+            const integrity = db.pragma('integrity_check');
+            db.close();
+            if (migrations.length !== 3) throw new Error('Expected 3 migrations, got ' + migrations.length);
+            if (fk.length !== 0) throw new Error('Foreign key violations: ' + JSON.stringify(fk));
+            if (integrity[0]?.integrity_check !== 'ok') throw new Error('Integrity check failed');
+            console.log('Verified', migrations.length, 'SQLite migrations with 0 foreign-key violations and integrity_check=ok.');
+          "
+
+      - name: Run scoped secret-pattern heuristic (advisory; not a full audit)
+        run: node scripts/secret-scan.mjs
