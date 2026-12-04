@@ -17,6 +17,14 @@ export function runMigrations(db: Db, migrationsDir = DEFAULT_MIGRATIONS_DIR): n
   const files = readdirSync(migrationsDir)
     .filter((file) => /^\d+_[a-z0-9_-]+\.sql$/i.test(file))
     .sort((left, right) => Number(left.split('_')[0]) - Number(right.split('_')[0]));
+  const seenVersions = new Set<number>();
+  for (const file of files) {
+    const version = Number(file.split('_')[0]);
+    if (seenVersions.has(version)) {
+      throw new Error(`Duplicate migration version ${version} detected in ${migrationsDir}.`);
+    }
+    seenVersions.add(version);
+  }
   const newVersions: number[] = [];
 
   for (const file of files) {

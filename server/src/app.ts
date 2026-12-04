@@ -399,7 +399,7 @@ export function createApp({ db, config, fetcher }: AppDependencies): DoorwayApp 
     const user = asApiRequest(request).authUser!;
     response.status(201).json({ handoff: createManualHandoff(db, user.id, {
       category: input.category, summary: input.summary, priority: input.priority, dueAt: input.dueAt ?? null,
-    }) });
+    }, new Date().toISOString(), config.stallThresholdHours) });
   });
 
   app.get('/api/handoffs/:id', requireUser(db), (request, response) => {
@@ -413,29 +413,29 @@ export function createApp({ db, config, fetcher }: AppDependencies): DoorwayApp 
 
   app.post('/api/handoffs/:id/claim', ...authenticated, (request, response) => {
     const user = asApiRequest(request).authUser!;
-    response.json({ handoff: transitionHandoff(db, routeId(request), user.id, 'claim', {}, new Date().toISOString()) });
+    response.json({ handoff: transitionHandoff(db, routeId(request), user.id, 'claim', {}, new Date().toISOString(), config.stallThresholdHours) });
   });
 
   app.post('/api/handoffs/:id/assign', ...authenticated, (request, response) => {
     const input = parseBody(assignSchema, request.body);
     const user = asApiRequest(request).authUser!;
-    response.json({ handoff: transitionHandoff(db, routeId(request), user.id, 'assign', { ownerId: input.ownerId }) });
+    response.json({ handoff: transitionHandoff(db, routeId(request), user.id, 'assign', { ownerId: input.ownerId }, new Date().toISOString(), config.stallThresholdHours) });
   });
 
   app.post('/api/handoffs/:id/acknowledge', ...authenticated, (request, response) => {
     const user = asApiRequest(request).authUser!;
-    response.json({ handoff: transitionHandoff(db, routeId(request), user.id, 'acknowledge') });
+    response.json({ handoff: transitionHandoff(db, routeId(request), user.id, 'acknowledge', {}, new Date().toISOString(), config.stallThresholdHours) });
   });
 
   app.post('/api/handoffs/:id/resolve', ...authenticated, (request, response) => {
     const input = parseBody(resolveSchema, request.body);
     const user = asApiRequest(request).authUser!;
-    response.json({ handoff: transitionHandoff(db, routeId(request), user.id, 'resolve', { note: input.note }) });
+    response.json({ handoff: transitionHandoff(db, routeId(request), user.id, 'resolve', { note: input.note }, new Date().toISOString(), config.stallThresholdHours) });
   });
 
   app.post('/api/handoffs/:id/reopen', ...authenticated, (request, response) => {
     const user = asApiRequest(request).authUser!;
-    response.json({ handoff: transitionHandoff(db, routeId(request), user.id, 'reopen') });
+    response.json({ handoff: transitionHandoff(db, routeId(request), user.id, 'reopen', {}, new Date().toISOString(), config.stallThresholdHours) });
   });
 
   app.get('/api/inbox', requireUser(db), (_request, response) => response.json({ events: listInboxEvents(db) }));
@@ -444,7 +444,7 @@ export function createApp({ db, config, fetcher }: AppDependencies): DoorwayApp 
     const user = asApiRequest(request).authUser!;
     const handoff = classifySourceEvent(db, user.id, routeId(request), {
       category: input.category, summary: input.summary, priority: input.priority, dueAt: input.dueAt ?? null,
-    });
+    }, new Date().toISOString(), config.stallThresholdHours);
     response.status(201).json({ handoff });
   });
   app.post('/api/inbox/:id/ignore', ...authenticated, (request, response) => {
