@@ -42,21 +42,22 @@ Requirements: Node.js **22.x** (`>=22.12 <23`) and npm **10 or newer**. **Node 2
    npm run dev
    ```
 
-   Open the Vite URL printed by the dev server (normally `http://localhost:5173`) and sign in with `DEMO_EMAIL` and `DEMO_PASSWORD`. Seeded rows show **Synthetic demo data**. This path uses no Ring account or token.
+   Open the Vite URL printed by the dev server (normally `http://localhost:5173`) and sign in with `DEMO_EMAIL` and `DEMO_PASSWORD`. Seeded rows show **Synthetic demo data**. This path uses no Ring account or token. Both Express (`HOST=127.0.0.1`) and Vite (`VITE_HOST=127.0.0.1`) bind loopback by default; set `VITE_HOST` / `VITE_ALLOWED_HOSTS` only when intentionally running inside an isolated preview proxy.
 
-## Evidence snapshot (2026-10-20)
+## Evidence snapshot (2026-12-04)
 
-**Ring Stage One is not demonstrated by the evidence available here.** It requires Ring technology to be imported and called at runtime and a genuine Ring Developer Playground or authorized-device demonstration. The owner says a probe was run on their own machine, but its redacted report and findings were not supplied to this workspace. This agent made no Ring request and used no Ring credential. No real event, live WHEP session, screenshot, or video is present here. Do not present Doorway Relay's local generator as Ring's official simulator.
+**Ring Stage One is not demonstrated by the evidence available here.** It requires Ring technology to be imported and called at runtime and a genuine Ring Developer Playground or authorized-device demonstration. The owner previously noted a probe was run on their own machine, but its redacted report and findings were not supplied to this workspace. No Ring request was made and no Ring credential was used here. No real event, live WHEP session, screenshot, or video is present here. Do not present Doorway Relay's local generator as Ring's official simulator.
 
-| Source / path | What is implemented | Evidence available here | What is not verified |
-|---|---|---|---|
-| `manual` | Human-created tasks and the handoff lifecycle. | Local API/UI/SQLite tests, including persistence. | Not Ring evidence. |
-| `ring_simulated` | Doorway Relay's own signed local fixture; displayed **Local · Simulated**. | Synthetic local unit/workflow tests. | Not Ring-issued and not the Ring Developer Playground. |
-| `ring_live` | Ring-HMAC webhook path and opt-in legacy History parser. | Mocked/local route and parser tests. | No live webhook signature/event or History compatibility result has been verified here. |
-| `ring_playground` | Authenticated device listing/selection, safe status, optional devices-first probe, and a receive-only WHEP session relay/display. Inbox provenance is labeled **Playground · Simulated**. | Mocked HTTP tests, an injected fake peer connection, local React tests, and a hermetic 26-file/137-test suite that blocks unmocked non-loopback fetch/HTTP. The owner reports a separate probe run; its report is not available here. | No Ring response/report was inspected and no real browser WHEP session, video, or event was verified here. WHEP does not create inbox entries. |
-| `ring_playground_recorded` | Reserved for a future report-reviewed History adapter. | None. | Not implemented or persisted; no Sync. |
+| Canonical term | Stored value | What is implemented | Evidence available here | What is not verified |
+|---|---|---|---|---|
+| `MANUAL` | `manual` | Human-created tasks and the handoff lifecycle (**Manual**). | Local API/UI/SQLite tests, including persistence and concurrency. | Not Ring evidence. |
+| `LOCAL_SIMULATOR` | `ring_simulated` | Doorway Relay's own signed local fixture (**Local · Simulated**). Seeded rows also display **Synthetic demo data** (`isSynthetic: true`). | Synthetic local unit/workflow/smoke tests. | Not Ring-issued and not the Ring Developer Playground. |
+| `MOCK` | *(test-only)* | Mocked HTTP responses and injected fake `RTCPeerConnection` inside Vitest. | Hermetic test suite (**26 files / 154 tests**); blocks unmocked non-loopback fetch/HTTP. | Never persisted; not live provider proof. |
+| `RING_PLAYGROUND_UNVERIFIED` | `ring_playground` | Authenticated device listing/selection, safe status, optional devices-first probe, and a receive-only WHEP session relay/display (**Playground · Simulated**). | Mocked HTTP tests, fake peer connection, local React tests. No real probe report is present here. | No real Ring response/report was inspected and no real browser WHEP session, video, or event was verified here. WHEP does not create inbox entries. |
+| `RING_LIVE` | `ring_live` | Ring-HMAC webhook path and opt-in legacy History parser (**Ring · Live**). | Mocked/local route and parser tests only. | No live webhook signature/event or History compatibility result has been verified here. |
+| `UNVERIFIED` | `ring_playground_recorded` *(reserved)* / gated flags | Reserved for a future report-reviewed History adapter; also covers disabled Token Exchange callback (`503`) and blocked History Sync (`409`). | Fail-closed route tests only. | Not implemented or persisted; no Sync. |
 
-This is a **local engineering candidate**, not Ring-verified, submission-ready, or production-ready. Event History parsing/ingestion, stable identity/deduplication, and Sync remain blocked until the owner supplies a real redacted probe report for review. See [`submission/RELEASE_CANDIDATE_REPORT.md`](submission/RELEASE_CANDIDATE_REPORT.md), [`submission/FINAL_CHECKLIST.md`](submission/FINAL_CHECKLIST.md), and [`docs/HUMAN_VISUAL_REVIEW.md`](docs/HUMAN_VISUAL_REVIEW.md).
+This is a **local single-workspace, single-process engineering candidate**, not Ring-verified, submission-ready, or production-ready. Event History parsing/ingestion, stable identity/deduplication, and Sync remain blocked until the owner supplies a real redacted probe report for review. See [`docs/ENGINEERING_STATUS.md`](docs/ENGINEERING_STATUS.md), [`submission/RELEASE_CANDIDATE_REPORT.md`](submission/RELEASE_CANDIDATE_REPORT.md), [`submission/FINAL_CHECKLIST.md`](submission/FINAL_CHECKLIST.md), and [`docs/HUMAN_VISUAL_REVIEW.md`](docs/HUMAN_VISUAL_REVIEW.md).
 
 ## What works locally
 
@@ -104,25 +105,27 @@ This sends a signed local fixture to `/api/ring/webhook` using `RING_SIMULATOR_H
 
 ## Verification and security limits
 
-The latest exact local commands/results and freshness limits are in [`docs/TESTING.md`](docs/TESTING.md), [`BUILD_LOG.md`](BUILD_LOG.md), and [`submission/RELEASE_CANDIDATE_REPORT.md`](submission/RELEASE_CANDIDATE_REPORT.md). Typechecks, mocked tests, builds, and security heuristics do not establish live Ring access, a real History schema, media compatibility, event ingestion, eligibility, certification, human visual review, or production deployment.
+The latest exact local commands/results and freshness limits are in [`docs/ENGINEERING_STATUS.md`](docs/ENGINEERING_STATUS.md), [`docs/TESTING.md`](docs/TESTING.md), and [`submission/RELEASE_CANDIDATE_REPORT.md`](submission/RELEASE_CANDIDATE_REPORT.md). Offline Node 22 application CI runs via [`.github/workflows/ci.yml`](.github/workflows/ci.yml) using local fixtures and mocks only (separate from the static Pages workflow in [`.github/workflows/pages.yml`](.github/workflows/pages.yml)). Typechecks, mocked tests, client builds, and security heuristics do not establish live Ring access, a real History schema, media compatibility, event ingestion, eligibility, certification, human visual review, or production deployment.
 
-This is a demo-grade, single-workspace application, not a hardened production service. The browser never receives the Playground token. The API uses auth/CSRF/rate-limit controls for WHEP, strictly validates the SDP and upstream `Location`, bounds requests, keeps one session in memory, and does not persist media or session state. See [`docs/SECURITY.md`](docs/SECURITY.md), [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), and [`docs/API.md`](docs/API.md).
+This is a demo-grade, single-workspace, single-process application backed by SQLite (WAL mode), not a hardened production service. The browser never receives the Playground token. The API uses auth/CSRF/rate-limit/origin/Fetch-Metadata controls, strictly validates SDP and upstream `Location`, bounds requests and JSON responses, keeps selected Playground device and WHEP session state in process memory only, and does not persist media. See [`docs/SECURITY.md`](docs/SECURITY.md), [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), and [`docs/API.md`](docs/API.md).
 
 There is no production API start/build package, service/container definition, approved ingress, durable SQLite backup/restore plan, or tested production operations path. No tunnel, public endpoint, deployment, cloud resource, or cost was created. Do not expose the development server.
 
-## Submission and repository status
+## Static showcase and repository status
 
- `LICENSE` is finalized as MIT (held by Shorya Pratap Singh Chandrawat). The public project website ("Try it" link) is live at https://shoryapratapsinghchandrawat.github.io/doorway-relay/ . See [`submission/FINAL_CHECKLIST.md`](submission/FINAL_CHECKLIST.md).
+`LICENSE` is finalized as MIT (held by Shorya Pratap Singh Chandrawat). The GitHub Pages URL (`https://shoryapratapsinghchandrawat.github.io/doorway-relay/`, served from `site/`) is a **static interactive showcase running on in-memory synthetic fixture data** — it is **not** the live Express/SQLite backend application and **not** a live Ring connection. To run the real local backend and SQLite persistence, follow the local startup steps above. See [`submission/FINAL_CHECKLIST.md`](submission/FINAL_CHECKLIST.md).
 
 ## Project docs
 
-- [Build log and human actions](BUILD_LOG.md)
+- [Engineering status and audit record](docs/ENGINEERING_STATUS.md)
+- [AI disclosure statement](BUILD_LOG.md)
 - [Ring integration findings](docs/RING_INTEGRATION.md)
 - [Architecture/state machine](docs/ARCHITECTURE.md)
 - [Security review](docs/SECURITY.md)
 - [Deployment readiness](docs/DEPLOYMENT.md)
 - [API reference](docs/API.md)
 - [Test/verification record](docs/TESTING.md)
+- [SQLite migrations and recovery notes](server/migrations/README.md)
 - [Human visual review steps](docs/HUMAN_VISUAL_REVIEW.md)
 - [Submission text, friction log, and demo kit](submission/)
 - [Contributing guide](CONTRIBUTING.md)

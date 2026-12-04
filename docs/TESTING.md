@@ -350,3 +350,32 @@ The scoped secret heuristic is `node scripts/secret-scan.mjs`; final counts/scop
 | Ring Local Simulator & Persistence | Windows x64 | Pass | Signed local event sent to `/api/ring/webhook` returned HTTP 200 `accepted`; ingested into inbox with `ring_simulated` provenance; classified to handoff; server restarted; handoff and activity audit persisted. |
 | `node scripts/secret-scan.mjs` & `git diff --check` | Windows x64 | Pass | 0 high-confidence matches; 0 trailing whitespace / CRLF diff issues. |
 | Clean-checkout clone in temp dir | Windows x64 | Pass | Cloned local branch to temp directory; `npm ci --ignore-scripts`, typecheck, test (137 tests), lint, build all passed. |
+
+## 2026-12-04 quality pass verification (branch `arena/abc7b955-doorway-relay`)
+
+**Environment:** Linux x64, Node.js `v22.22.3` (`>=22.12 <23`), npm `10.9.8`. No Ring credentials were present or used; no external Ring requests were made. See [`ENGINEERING_STATUS.md`](ENGINEERING_STATUS.md) for audit classifications and commit hashes.
+
+### Pre-fix failing regression checks (TDD)
+
+1. `Sec-Fetch-Site: cross-site` without `Origin` returned HTTP `200` (expected `403 origin_rejected`) before fixing `server/src/api/middleware.ts`.
+2. 2,000,001-byte OAuth token response threw `SyntaxError: Unexpected end of JSON input` (expected size-limit rejection) before fixing `server/src/ring/oauth.ts`.
+3. Assigning a disabled non-demo user (`login_enabled=0, is_demo=0`) succeeded instead of throwing `400 owner_not_found`, and duplicate numeric migration prefixes applied the first file before failing on `UNIQUE constraint failed` before fixing `server/src/domain/handoffs.ts` and `server/src/db/migrate.ts`.
+4. `IntegrationPage` hid `Playground source selected · unverified` when `credentialsConfigured` was false, and `apiGet` threw raw `SyntaxError` on malformed JSON with `content-type: application/json` before fixing `client/src/pages/IntegrationPage.tsx` and `client/src/api.ts`.
+
+### Post-fix command results
+
+| Command / Check | Result | Notes |
+|---|---|---|
+| `npm ci --nodedir=/usr/local` | Pass | 345 packages added, 346 audited (`--nodedir=/usr/local` required in sandbox because `nodejs.org` is outside egress allowlist; standard `npm ci` used in `.github/workflows/ci.yml`). |
+| `npm audit --audit-level=low` | Pass | **0 vulnerabilities** (resolved 13 baseline advisories via semver-compatible `npm audit fix` with `package.json` unchanged). |
+| `npm ls --depth=0` | Pass | All declared direct dependencies resolved; zero missing/extraneous packages. |
+| `npm run lint` | Pass | ESLint `--max-warnings=0`, zero warnings. |
+| `npm run typecheck` | Pass | Both `server/tsconfig.json` and `client/tsconfig.json`. |
+| `npm test` | Pass | **26/26 files, 154/154 tests** (+17 regression tests over 137 baseline; 0 skipped). |
+| `npm run build` | Pass | Vite 8.3.4, 1,948 modules; `dist/index.html` 0.53 kB, CSS 32.19 kB, JS 355.27 kB. Client bundle only (not a production API server package). |
+| Temp SQLite `npm run db:migrate` (twice) | Pass | Applied migrations 1, 2, 3 once; second run idempotent; 0 FK violations; `integrity_check=ok`. |
+| Temp `npm run seed:demo` + prod guard | Pass | Seeded 3 users, 8 synthetic source events (`is_synthetic=1`); `NODE_ENV=production` run blocked before DB creation. |
+| Loopback `npm run simulate:ring` (`button_press` & `motion_detected`) | Pass | Both returned HTTP `200 accepted` (using canonical `attributes.sub_type`); 2 `ring_simulated` events (`is_synthetic=0`), 2 receipts, 0 FK violations. |
+| Offline `RING_ACCESS_TOKEN= … npm run ring:probe` | Pass (expected exit 1) | Exited 1 (`No Playground token is configured`) with zero network calls. |
+| `node scripts/secret-scan.mjs` | Pass | 0 high-confidence matches; heuristic only, not a dedicated secret scanner. |
+| Real browser visual / live WHEP / live Ring | **Not run (BLOCKED)** | No Playwright/browser executable and no live Ring credentials or probe report in workspace. |

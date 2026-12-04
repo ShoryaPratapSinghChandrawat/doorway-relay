@@ -66,6 +66,15 @@ A future real integration test requires (at minimum) a current documented and el
 - **Static-Only Hosting Constraint:** GitHub Pages provides static asset hosting over a CDN and cannot execute Node.js/Express processes or access SQLite databases.
 - **Showcase Architecture (`site/`):** A standalone, dependency-free static web showcase is placed in `site/` (plain semantic HTML5, CSS3, vanilla JavaScript). It features an interactive in-browser state-machine walkthrough running on in-memory synthetic fixture data with a persistent visible banner: *"Static preview with synthetic data — not the full application and not a live Ring connection"*.
 - **Workflow & Permissions:** Deployed exclusively via GitHub Actions (`.github/workflows/pages.yml`) using official actions (`actions/checkout`, `actions/configure-pages`, `actions/upload-pages-artifact`, `actions/deploy-pages`) with minimal permissions (`contents: read`, `pages: write`, `id-token: write`).
-- **Target URL:** `https://shoryapratapsinghchandrawat.github.io/doorway-relay/` (expected upon owner enabling Pages in repository settings).
+- **Separate Application CI:** Offline application verification runs independently in `.github/workflows/ci.yml` on Node 22 (`npm ci`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, SQLite migration smoke test, and `node scripts/secret-scan.mjs`) with zero Ring credentials.
+- **Target URL:** `https://shoryapratapsinghchandrawat.github.io/doorway-relay/` (static showcase only — not the live Express/SQLite backend).
+
+## Process-local vs persisted state and recovery (2026-12-04)
+
+- **Persisted in SQLite:** `users`, `sessions` (hashed session IDs + CSRF tokens), `source_events`, `handoffs`, `activity` (append-only), `webhook_receipts`, `ring_tokens` (AES-256-GCM encrypted), and `ring_link_state`.
+- **Process-local (memory only; lost on restart):** Playground device list and selected device (`PlaygroundDeviceSelection`), Playground status tracker (`PlaygroundStatusTracker`), single active WHEP session (`PlaygroundWhepRelay`, max 5 min TTL), and in-memory `express-rate-limit` counters.
+- **Environment-only:** `RING_ACCESS_TOKEN` stays in server `.env` and is never written to SQLite or sent to the browser.
+- **Single-process / single-workspace limit:** All authenticated users share one workspace, and SQLite + in-memory rate limits/WHEP/selection require a single local API process. Multi-instance deployments and shared network filesystems are unsupported.
+- **Backup, restore, and migration recovery:** Migrations are forward-only and transactional with upfront duplicate-version checks (no down-migrations). Durable backup/restore automation is not implemented. Before applying migrations, stop the single process and copy the SQLite file together with any `-wal`/`-shm` sidecars (or take a SQLite online `.backup`), and store `TOKEN_ENCRYPTION_KEY` separately. See [`../server/migrations/README.md`](../server/migrations/README.md) and [`ENGINEERING_STATUS.md`](ENGINEERING_STATUS.md).
 
 This readiness report does not authorize deployment, source publication, public HTTPS exposure, Ring account/app creation, a tunnel, or any paid resource.
