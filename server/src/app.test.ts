@@ -710,4 +710,232 @@ describe('HTTP API auth and handoffs', () => {
       warning.mockRestore();
     }
   });
+
+  it('sets secure session cookie attributes, stores only hashed IDs, rotates on login, and clears on logout', async () => {
+    db = makeTestDb();
+    insertTestUser(db);
+    const prodConfig = makeTestConfig({
+      nodeEnv: 'production',
+      webOrigin: 'https://relay.example.test',
+      simulatorHmacKey: null,
+      databasePath: '/tmp/doorway-relay-unused.sqlite',
+    });
+    const app = createApp({ db, config: prodConfig });
+    const anonCsrf = await request(app).get('/api/auth/csrf');
+    const anonCookie = (anonCsrf.headers['set-cookie'] as unknown as string[])[0]!;
+    expect(anonCookie).toMatch(/HttpOnly/i);
+    expect(anonCookie).toMatch(/SameSite=Lax/i);
+    expect(anonCookie).toMatch(/Path=\//i);
+    expect(anonCookie).toMatch(/Secure/i);
+    const anonPair = anonCookie.split(';', 1)[0]!;
+    const anonRawId = decodeURIComponent(anonPair.slice('doorway.sid='.length)).split('.')[0]!;
+    const anonRows = db.prepare('SELECT session_hash FROM sessions').all() as Array<{ session_hash: string }>;
+    expect(anonRows).toHaveLength(1);
+    expect(anonRows[0]!.session_hash).not.toContain(anonRawId);
+
+    const login = await request(app).post('/api/auth/login')
+      .set('cookie', anonPair)
+      .set('origin', prodConfig.webOrigin)
+      .set('x-csrf-token', anonCsrf.body.csrfToken as string)
+      .send({ email: 'owner@example.test', password: testPassword });
+    expect(login.status).toBe(200);
+    const authCookie = (login.headers['set-cookie'] as unknown as string[])[0]!;
+    expect(authCookie).toMatch(/HttpOnly/i);
+    expect(authCookie).toMatch(/SameSite=Lax/i);
+    expect(authCookie).toMatch(/Secure/i);
+    const authPair = authCookie.split(';', 1)[0]!;
+    expect(authPair).not.toBe(anonPair);
+
+    // Old anonymous session was deleted on rotation.
+    const oldMe = await request(app).get('/api/auth/me').set('cookie', anonPair);
+    expect(oldMe.body.user).toBeNull();
+    const afterLoginRows = db.prepare('SELECT session_hash FROM sessions').all() as Array<{ session_hash: string }>;
+    expect(afterLoginRows).toHaveLength(1);
+    expect(afterLoginRows[0]!.session_hash).not.toBe(anonRows[0]!.session_hash);
+
+    const authCsrf = await request(app).get('/api/auth/csrf').set('cookie', authPair);
+    const logout = await request(app).post('/api/auth/logout')
+      .set('cookie', authPair)
+      .set('origin', prodConfig.webOrigin)
+      .set('x-csrf-token', authCsrf.body.csrfToken as string);
+    expect(logout.status).toBe(204);
+    expect((logout.headers['set-cookie'] as unknown as string[])[0]).toMatch(/Max-Age=0/i);
+    expect((db.prepare('SELECT COUNT(*) AS count FROM sessions').get() as { count: number }).count).toBe(0);
+    const afterLogout = await request(app).get('/api/handoffs').set('cookie', authPair);
+    expect(afterLogout.status).toBe(401);
+  });
+
+  it('blocks login for disabled users and revokes active access immediately when a user is disabled', async () => {
+    const { agent, config, csrfToken } = await authenticatedApp();
+    const demoTeammateLogin = await request.agent(createApp({ db: db!, config }));
+    const teammateCsrf = await demoTeammateLogin.get('/api/auth/csrf');
+    const denied = await demoTeammateLogin.post('/api/auth/login')
+      .set('origin', config.webOrigin)
+      .set('x-csrf-token', teammateCsrf.body.csrfToken as string)
+      .send({ email: 'teammate@example.test', password: testPassword });
+    expect(denied.status).toBe(401);
+
+    db!.prepare("UPDATE users SET login_enabled = 0 WHERE id = 'user-owner'").run();
+    const readDenied = await agent.get('/api/handoffs');
+    expect(readDenied.status).toBe(401);
+    const writeDenied = await agent.post('/api/handoffs')
+      .set('origin', config.webOrigin)
+      .set('x-csrf-token', csrfToken)
+      .send({ category: 'other', summary: 'Should be rejected', priority: 'low' });
+    expect(writeDenied.status).toBe(401);
+  });
+
+  it('rate-limits repeated login attempts with 429 and Cache-Control: no-store', async () => {
+    db = makeTestDb();
+    insertTestUser(db);
+    const config = makeTestConfig();
+    const agent = request.agent(createApp({ db, config }));
+    const csrf = await agent.get('/api/auth/csrf');
+    const token = csrf.body.csrfToken as string;
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      const response = await agent.post('/api/auth/login')
+        .set('origin', config.webOrigin)
+        .set('x-csrf-token', token)
+        .send({ email: 'owner@example.test', password: 'incorrect-password' });
+      expect(response.status).toBe(401);
+    }
+    const limited = await agent.post('/api/auth/login')
+      .set('origin', config.webOrigin)
+      .set('x-csrf-token', token)
+      .send({ email: 'owner@example.test', password: testPassword });
+    expect(limited.status).toBe(429);
+    expect(limited.body.error.code).toBe('rate_limited');
+    expect(limited.headers['cache-control']).toBe('no-store');
+  });
+
+  it('enforces JSON size bounds, malformed JSON errors, strict schemas, and safe SQL search escaping', async () => {
+    const { agent, config, csrfToken } = await authenticatedApp();
+    const oversized = await agent.post('/api/handoffs')
+      .set('origin', config.webOrigin)
+      .set('x-csrf-token', csrfToken)
+      .set('content-type', 'application/json')
+      .send(JSON.stringify({ category: 'other', summary: 'a'.repeat(70 * 1024), priority: 'normal' }));
+    expect(oversized.status).toBe(413);
+    expect(oversized.body.error.code).toBe('payload_too_large');
+
+    const malformed = await agent.post('/api/handoffs')
+      .set('origin', config.webOrigin)
+      .set('x-csrf-token', csrfToken)
+      .set('content-type', 'application/json')
+      .send('{"category":');
+    expect(malformed.status).toBe(400);
+    expect(malformed.body.error.code).toBe('malformed_json');
+
+    const unknownField = await agent.post('/api/handoffs')
+      .set('origin', config.webOrigin)
+      .set('x-csrf-token', csrfToken)
+      .send({ category: 'other', summary: 'Valid summary text', priority: 'normal', unexpected: true });
+    expect(unknownField.status).toBe(400);
+    expect(unknownField.body.error.code).toBe('validation_error');
+
+    await agent.post('/api/handoffs').set('origin', config.webOrigin).set('x-csrf-token', csrfToken)
+      .send({ category: 'delivery', summary: '100% literal match_check parcel', priority: 'normal' });
+    await agent.post('/api/handoffs').set('origin', config.webOrigin).set('x-csrf-token', csrfToken)
+      .send({ category: 'visitor', summary: 'Plain visitor at side gate', priority: 'normal' });
+
+    const percentSearch = await agent.get('/api/handoffs').query({ q: '100%' });
+    expect(percentSearch.status).toBe(200);
+    expect(percentSearch.body.total).toBe(1);
+    const underscoreSearch = await agent.get('/api/handoffs').query({ q: 'match_check' });
+    expect(underscoreSearch.body.total).toBe(1);
+    const wildcardOnly = await agent.get('/api/handoffs').query({ q: '%' });
+    expect(wildcardOnly.body.total).toBe(1);
+    const sqlInjectionAttempt = await agent.get('/api/handoffs').query({ q: "' OR 1=1 --" });
+    expect(sqlInjectionAttempt.status).toBe(200);
+    expect(sqlInjectionAttempt.body.total).toBe(0);
+  });
+
+  it('serializes concurrent claim, classify, and ignore requests so only one mutation succeeds', async () => {
+    const { agent, config, csrfToken } = await authenticatedApp();
+    const created = await agent.post('/api/handoffs')
+      .set('origin', config.webOrigin).set('x-csrf-token', csrfToken)
+      .send({ category: 'visitor', summary: 'Concurrent claim target', priority: 'high' });
+    const handoffId = created.body.handoff.id as string;
+
+    const claims = await Promise.all([
+      agent.post(`/api/handoffs/${handoffId}/claim`).set('origin', config.webOrigin).set('x-csrf-token', csrfToken),
+      agent.post(`/api/handoffs/${handoffId}/claim`).set('origin', config.webOrigin).set('x-csrf-token', csrfToken),
+    ]);
+    expect(claims.map((res) => res.status).sort()).toEqual([200, 409]);
+    expect((db!.prepare("SELECT COUNT(*) AS count FROM activity WHERE handoff_id = ? AND action = 'claimed'").get(handoffId) as { count: number }).count).toBe(1);
+
+    const insertPending = (id: string) => db!.prepare(`INSERT INTO source_events
+      (id, provenance, ring_event_type, external_event_id, request_id, device_id, occurred_at, received_at,
+       summary, classification_status, classified_at, is_synthetic, created_at)
+      VALUES (?, 'ring_simulated', 'button_press', ?, ?, 'sim-dev', '2026-10-20T12:00:00.000Z',
+       '2026-10-20T12:00:00.000Z', 'Button pressed.', 'pending', NULL, 0, '2026-10-20T12:00:00.000Z')`)
+      .run(id, `ext-${id}`, `req-${id}`);
+
+    insertPending('evt-race-classify');
+    const classifies = await Promise.all([
+      agent.post('/api/inbox/evt-race-classify/classify').set('origin', config.webOrigin).set('x-csrf-token', csrfToken)
+        .send({ category: 'delivery', summary: 'First classification', priority: 'normal' }),
+      agent.post('/api/inbox/evt-race-classify/classify').set('origin', config.webOrigin).set('x-csrf-token', csrfToken)
+        .send({ category: 'delivery', summary: 'Second classification', priority: 'normal' }),
+    ]);
+    expect(classifies.map((res) => res.status).sort()).toEqual([201, 409]);
+    expect((db!.prepare("SELECT COUNT(*) AS count FROM handoffs WHERE source_event_id = 'evt-race-classify'").get() as { count: number }).count).toBe(1);
+
+    insertPending('evt-race-mixed');
+    const mixed = await Promise.all([
+      agent.post('/api/inbox/evt-race-mixed/classify').set('origin', config.webOrigin).set('x-csrf-token', csrfToken)
+        .send({ category: 'access', summary: 'Race classify', priority: 'normal' }),
+      agent.post('/api/inbox/evt-race-mixed/ignore').set('origin', config.webOrigin).set('x-csrf-token', csrfToken),
+    ]);
+    const mixedStatuses = mixed.map((res) => res.status).sort((a, b) => a - b);
+    expect([
+      [201, 409],
+      [204, 409],
+    ]).toContainEqual(mixedStatuses);
+  });
+
+  it('uses configured stallThresholdHours in transition responses and redacts partial Ring check and internal errors', async () => {
+    const secretToken = 'ring-check-secret-never-returned';
+    let callCount = 0;
+    const fetcher = vi.fn(async () => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Response(JSON.stringify({ data: { id: 'ava1.ring.account.1' } }), { status: 200 });
+      }
+      return new Response(`upstream internal detail ${secretToken}`, { status: 500 });
+    });
+    const { agent, config, csrfToken } = await authenticatedApp({
+      stallThresholdHours: 1,
+      ringAccessToken: secretToken,
+      ringEventSource: 'ring_live',
+    }, fetcher);
+
+    const created = await agent.post('/api/handoffs')
+      .set('origin', config.webOrigin).set('x-csrf-token', csrfToken)
+      .send({ category: 'access', summary: 'Check stall threshold consistency', priority: 'normal' });
+    const id = created.body.handoff.id as string;
+    await agent.post(`/api/handoffs/${id}/claim`).set('origin', config.webOrigin).set('x-csrf-token', csrfToken);
+    await agent.post(`/api/handoffs/${id}/acknowledge`).set('origin', config.webOrigin).set('x-csrf-token', csrfToken);
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+    db!.prepare('UPDATE handoffs SET acknowledged_at = ? WHERE id = ?').run(twoHoursAgo, id);
+
+    const reassigned = await agent.post(`/api/handoffs/${id}/assign`)
+      .set('origin', config.webOrigin).set('x-csrf-token', csrfToken)
+      .send({ ownerId: 'user-teammate' });
+    expect(reassigned.status).toBe(200);
+    expect(reassigned.body.handoff.isStalled).toBe(true);
+
+    const partialCheck = await agent.post('/api/ring/check')
+      .set('origin', config.webOrigin).set('x-csrf-token', csrfToken);
+    expect(partialCheck.status).toBe(502);
+    expect(partialCheck.body.error.code).toBe('ring_api_unavailable');
+    expect(JSON.stringify(partialCheck.body)).not.toContain(secretToken);
+    expect(JSON.stringify(partialCheck.body)).not.toContain('upstream internal detail');
+
+    db!.close();
+    db = null;
+    const closedDbError = await agent.get('/api/auth/me');
+    expect(closedDbError.status).toBe(500);
+    expect(closedDbError.body).toEqual({ error: { code: 'internal_error', message: 'Something went wrong. Try again.' } });
+  });
 });
