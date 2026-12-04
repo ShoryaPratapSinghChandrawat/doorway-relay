@@ -133,7 +133,7 @@ Do not run more than one replica against SQLite, do not share the SQLite volume 
 
 ## Static showcase and repository status
 
-`LICENSE` is finalized as MIT (held by Shorya Pratap Singh Chandrawat). The GitHub Pages URL (`https://shoryapratapsinghchandrawat.github.io/doorway-relay/`, served from `site/`) is a **static interactive showcase running on in-memory synthetic fixture data** — it is **not** the live Express/SQLite backend application and **not** a live Ring connection. To run the real local backend and SQLite persistence, follow the local startup steps above. See [`submission/FINAL_CHECKLIST.md`](submission/FINAL_CHECKLIST.md).
+`LICENSE` is finalized as MIT (held by Shorya Pratap Singh Chandrawat). The GitHub Pages URL (`https://shoryapratapsinghchandrawat.github.io/doorway-relay/`, served from `site/`) and the optional Cloudflare Workers Static Assets configuration ([`wrangler.jsonc`](wrangler.jsonc), serving `./site` via `npx wrangler deploy`) publish the **static interactive showcase running on in-memory synthetic fixture data** — they are **not** the live Express/SQLite backend application and **not** a live Ring connection. To run the real backend and SQLite persistence, follow the local startup steps above or deploy the [`Dockerfile`](Dockerfile) on a container host. See [`submission/FINAL_CHECKLIST.md`](submission/FINAL_CHECKLIST.md).
 
 ## Project docs
 

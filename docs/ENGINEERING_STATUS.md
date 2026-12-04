@@ -114,7 +114,7 @@ Base commit: `94c734e` (`Link contributor guidance from project README`)
 - **Local simulator smoke:** `npm run simulate:ring -- button_press` and `motion_detected` (canonical `attributes.sub_type`) against loopback Express server returned HTTP `200 accepted` (2 `ring_simulated` events with `is_synthetic=0`, 2 receipts, 0 FK violations).
 - **Offline probe guard:** `RING_ACCESS_TOKEN= RING_EVENT_SOURCE=ring_playground RING_HISTORY_DEVICE_ID= npm run ring:probe` exited 1 (`No Playground token is configured`) with zero network calls.
 - **Secret heuristic:** `node scripts/secret-scan.mjs` — PASS (0 high-confidence matches; heuristic only, not a dedicated scanner).
-- **GitHub Actions Application CI:** Prior run on `4244bf1` passed in 32s (<https://github.com/ShoryaPratapSinghChandrawat/doorway-relay/actions/runs/47276181394>); workflow updated to also smoke-test the compiled production server, online SQLite backup CLI, and Railway `Dockerfile` container build with a root-owned mounted `/data` volume.
+- **GitHub Actions Application CI:** Passed on `arena/abc7b955-doorway-relay` (`0590ff1`, run <https://github.com/ShoryaPratapSinghChandrawat/doorway-relay/actions/runs/47279783059>, `verify` 53s + `docker-smoke` 49s) and on `main` (`ea84baf`, run <https://github.com/ShoryaPratapSinghChandrawat/doorway-relay/actions/runs/47280380844>). `Deploy GitHub Pages Showcase` also passed on `main` (<https://github.com/ShoryaPratapSinghChandrawat/doorway-relay/actions/runs/47280380770>).
 
 ## 7. Blocked live Ring prerequisites & owner decisions
 
@@ -126,7 +126,7 @@ All items below remain **BLOCKED** pending explicit owner input/authorization:
 4. Explicit owner approval and execution of a real browser WHEP session plus human visual review confirming mandatory Ring watermark visibility (`docs/HUMAN_VISUAL_REVIEW.md`).
 5. Official confirmation of Ring's unpublished inbound Token Exchange callback body/headers/acknowledgement before enabling `RING_TOKEN_EXCHANGE_ROUTE_ENABLED`.
 6. Owner execution of the Railway deployment using `railway.json` / `Dockerfile` with a mounted `/data` volume (`numReplicas: 1`), `SESSION_SECRET`, `TOKEN_ENCRYPTION_KEY`, and public domain (`docs/DEPLOYMENT.md`).
-7. Investigation of the GitHub Pages deployment failure on `main` (`Deploy to GitHub Pages Showcase` run `45053537047`).
+7. ~~Investigation of the GitHub Pages deployment failure on `main`~~ — **Resolved:** `Deploy GitHub Pages Showcase` passed on `main` (`ea84baf`, run `47280380770`). Added `wrangler.jsonc` (serving `./site`) and `.node-version` (`22`) for optional Cloudflare Workers Static Assets showcase deploys.
 8. Any future license, copyright, or third-party asset/integration rights changes (`LICENSE` MIT held by Shorya Pratap Singh Chandrawat preserved unchanged).
 
 ## 8. Remaining risks & highest-value next work

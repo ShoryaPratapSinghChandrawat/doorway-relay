@@ -24,6 +24,9 @@ private-screenshots
 fixtures/ring-playground
 site
 submission
+wrangler.jsonc
+.node-version
+.wrangler
 handoff
 *.bundle
 *.patch
