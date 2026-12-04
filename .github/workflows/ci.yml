@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   verify:
-    name: Lint, typecheck, test, and client build (Node 22)
+    name: Lint, typecheck, test, and build (Node 22)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -61,28 +61,112 @@ jobs:
       - name: Run hermetic unit, API, lifecycle, and UI tests
         run: npm test
 
-      - name: Build production client bundle (does not package API server)
+      - name: Build compiled API server and production client bundle
         run: npm run build
 
-      - name: Smoke-test SQLite migrations and foreign-key integrity
+      - name: Smoke-test compiled production server, migrations, SPA fallback, and backup CLI
         run: |
           TMP_DIR="$(mktemp -d)"
-          trap 'rm -rf "$TMP_DIR"' EXIT
+          trap 'kill "${SERVER_PID:-}" 2>/dev/null || true; rm -rf "$TMP_DIR"' EXIT
           DB_PATH="$TMP_DIR/doorway-relay-ci.sqlite"
-          DATABASE_PATH="$DB_PATH" npm run db:migrate
-          DATABASE_PATH="$DB_PATH" npm run db:migrate
-          DATABASE_PATH="$DB_PATH" node --input-type=module -e "
+          BACKUP_PATH="$TMP_DIR/doorway-relay-ci.backup.sqlite"
+          DATABASE_PATH="$DB_PATH" npm run db:migrate:prod
+          DATABASE_PATH="$DB_PATH" npm run db:migrate:prod
+          NODE_ENV=production \
+          HOST=127.0.0.1 \
+          PORT=3456 \
+          TRUST_PROXY=1 \
+          RAILWAY_PUBLIC_DOMAIN=doorway-ci.up.railway.app \
+          SESSION_SECRET="$(node -p "require('node:crypto').randomBytes(32).toString('hex')")" \
+          TOKEN_ENCRYPTION_KEY="$(node -p "require('node:crypto').randomBytes(32).toString('hex')")" \
+          DATABASE_PATH="$DB_PATH" \
+          node server/dist/index.js > "$TMP_DIR/server.log" 2>&1 &
+          SERVER_PID=$!
+          node --input-type=module -e "
+            const deadline = Date.now() + 15000;
+            while (Date.now() < deadline) {
+              try {
+                const res = await fetch('http://127.0.0.1:3456/api/health');
+                if (res.ok) break;
+              } catch {}
+              await new Promise((r) => setTimeout(r, 200));
+            }
+            const health = await fetch('http://127.0.0.1:3456/api/health');
+            if (health.status !== 200 || (await health.json()).status !== 'ok') throw new Error('Health failed');
+            const root = await fetch('http://127.0.0.1:3456/');
+            if (root.status !== 200 || !(await root.text()).includes('id=\"root\"')) throw new Error('SPA root failed');
+            const spa = await fetch('http://127.0.0.1:3456/handoffs');
+            if (spa.status !== 200 || !(await spa.text()).includes('id=\"root\"')) throw new Error('SPA fallback failed');
+            const missingApi = await fetch('http://127.0.0.1:3456/api/missing');
+            if (missingApi.status !== 404 || (await missingApi.json()).error?.code !== 'not_found') throw new Error('API 404 failed');
+            const me = await fetch('http://127.0.0.1:3456/api/auth/me');
+            if (me.status !== 200 || (await me.json()).registrationOpen !== true) throw new Error('auth/me failed');
+            console.log('Verified compiled production server endpoints.');
+          "
+          DATABASE_PATH="$DB_PATH" npm run db:backup:prod -- "$BACKUP_PATH"
+          kill -TERM "$SERVER_PID"
+          wait "$SERVER_PID"
+          unset SERVER_PID
+          node --input-type=module -e "
             import Database from 'better-sqlite3';
-            const db = new Database(process.env.DATABASE_PATH, { readonly: true });
-            const migrations = db.prepare('SELECT version, name FROM schema_migrations ORDER BY version').all();
-            const fk = db.pragma('foreign_key_check');
-            const integrity = db.pragma('integrity_check');
-            db.close();
-            if (migrations.length !== 3) throw new Error('Expected 3 migrations, got ' + migrations.length);
-            if (fk.length !== 0) throw new Error('Foreign key violations: ' + JSON.stringify(fk));
-            if (integrity[0]?.integrity_check !== 'ok') throw new Error('Integrity check failed');
-            console.log('Verified', migrations.length, 'SQLite migrations with 0 foreign-key violations and integrity_check=ok.');
+            for (const file of ['$DB_PATH', '$BACKUP_PATH']) {
+              const db = new Database(file, { readonly: true });
+              const migrations = db.prepare('SELECT version, name FROM schema_migrations ORDER BY version').all();
+              const fk = db.pragma('foreign_key_check');
+              const integrity = db.pragma('integrity_check');
+              db.close();
+              if (migrations.length !== 3) throw new Error('Expected 3 migrations in ' + file);
+              if (fk.length !== 0) throw new Error('FK violations in ' + file);
+              if (integrity[0]?.integrity_check !== 'ok') throw new Error('Integrity failed in ' + file);
+            }
+            console.log('Verified SQLite primary DB and online backup integrity.');
           "
 
       - name: Run scoped secret-pattern heuristic (advisory; not a full audit)
         run: node scripts/secret-scan.mjs
+
+  docker-smoke:
+    name: Verify Railway Dockerfile build and container startup
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check entrypoint shell syntax
+        run: sh -n scripts/docker-entrypoint.sh
+
+      - name: Build production Docker image
+        run: docker build -t doorway-relay:ci .
+
+      - name: Smoke-test container with root-owned mounted /data volume
+        run: |
+          DATA_DIR="$(mktemp -d)"
+          trap 'docker rm -f doorway-relay-ci 2>/dev/null || true; sudo rm -rf "$DATA_DIR"' EXIT
+          chmod 0755 "$DATA_DIR"
+          SESSION_HEX="$(openssl rand -hex 32)"
+          TOKEN_HEX="$(openssl rand -hex 32)"
+          docker run -d \
+            --name doorway-relay-ci \
+            -p 127.0.0.1:8080:8080 \
+            -v "$DATA_DIR:/data" \
+            -e PORT=8080 \
+            -e RAILWAY_PUBLIC_DOMAIN=doorway-ci.up.railway.app \
+            -e SESSION_SECRET="$SESSION_HEX" \
+            -e TOKEN_ENCRYPTION_KEY="$TOKEN_HEX" \
+            doorway-relay:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/api/health >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
+          curl -fsS http://127.0.0.1:8080/api/health | grep -q '"status":"ok"'
+          curl -fsS http://127.0.0.1:8080/ | grep -q 'id="root"'
+          curl -fsS http://127.0.0.1:8080/api/auth/me | grep -q '"registrationOpen":true'
+          PROC_UID="$(docker exec doorway-relay-ci awk '/^Uid:/{print $2}' /proc/1/status)"
+          echo "Container PID 1 uid: $PROC_UID (expected 1000 for node)"
+          test "$PROC_UID" = "1000"
+          docker stop -t 10 doorway-relay-ci
+          docker logs doorway-relay-ci
+          test -f "$DATA_DIR/doorway-relay.sqlite"
