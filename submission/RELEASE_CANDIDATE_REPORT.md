@@ -103,7 +103,7 @@ No reviewed redacted probe report exists in the workspace (`Ring evidence BLOCKE
 - Copyright holder confirmed by owner: **Shorya Pratap Singh Chandrawat**.
 - License confirmed by owner: **MIT License**.
 - Repository visibility confirmed by owner: **PUBLIC** with MIT license.
-- [LICENSE](file:///C:/Games/projects/doorway-relay/LICENSE) is finalized with `Copyright (c) 2026 Shorya Pratap Singh Chandrawat`.
+- [LICENSE](../LICENSE) is finalized with `Copyright (c) 2026 Shorya Pratap Singh Chandrawat`.
 - License Status: **RESOLVED & CLEARED**.
 
 ---

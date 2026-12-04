@@ -160,7 +160,13 @@ function recordActivity(
     );
 }
 
-export function createManualHandoff(db: Db, actorId: string, input: CreateHandoffInput, nowIso = new Date().toISOString()): HandoffView {
+export function createManualHandoff(
+  db: Db,
+  actorId: string,
+  input: CreateHandoffInput,
+  nowIso = new Date().toISOString(),
+  stallThresholdHours = 24,
+): HandoffView {
   const handoffId = randomUUID();
   const sourceEventId = randomUUID();
   const transaction = db.transaction(() => {
@@ -184,8 +190,8 @@ export function createManualHandoff(db: Db, actorId: string, input: CreateHandof
       occurredAt: nowIso,
     });
   });
-  transaction();
-  return getHandoff(db, handoffId);
+  transaction.immediate();
+  return getHandoff(db, handoffId, Date.now(), stallThresholdHours);
 }
 
 export function classifySourceEvent(
@@ -194,6 +200,7 @@ export function classifySourceEvent(
   eventId: string,
   input: CreateHandoffInput,
   nowIso = new Date().toISOString(),
+  stallThresholdHours = 24,
 ): HandoffView {
   const handoffId = randomUUID();
   const transaction = db.transaction(() => {
@@ -220,8 +227,8 @@ export function classifySourceEvent(
       occurredAt: nowIso,
     });
   });
-  transaction();
-  return getHandoff(db, handoffId);
+  transaction.immediate();
+  return getHandoff(db, handoffId, Date.now(), stallThresholdHours);
 }
 
 export function ignoreSourceEvent(db: Db, actorId: string, eventId: string, nowIso = new Date().toISOString()): void {
@@ -242,7 +249,7 @@ export function ignoreSourceEvent(db: Db, actorId: string, eventId: string, nowI
       occurredAt: nowIso,
     });
   });
-  transaction();
+  transaction.immediate();
 }
 
 export type HandoffAction = 'claim' | 'assign' | 'acknowledge' | 'resolve' | 'reopen';
@@ -254,6 +261,7 @@ export function transitionHandoff(
   action: HandoffAction,
   options: { ownerId?: string; note?: string } = {},
   nowIso = new Date().toISOString(),
+  stallThresholdHours = 24,
 ): HandoffView {
   const transaction = db.transaction(() => {
     const current = db.prepare(`SELECT id, status, owner_id AS ownerId, acknowledged_at AS acknowledgedAt,
@@ -281,7 +289,8 @@ export function transitionHandoff(
       actionName = 'claimed';
     } else if (action === 'assign') {
       if (!options.ownerId) throw new ApiError(400, 'owner_required', 'Choose an owner.');
-      const target = db.prepare('SELECT id FROM users WHERE id = ?').get(options.ownerId);
+      if (current.status === 'resolved') throw invalidTransition(action, current.status);
+      const target = db.prepare('SELECT id FROM users WHERE id = ? AND (login_enabled = 1 OR is_demo = 1)').get(options.ownerId);
       if (!target) throw new ApiError(400, 'owner_not_found', 'The selected owner is not available.');
       if (current.ownerId === options.ownerId) throw new ApiError(409, 'already_owner', 'That person already owns this handoff.');
       if (current.status === 'new' || current.status === 'reopened') {
@@ -336,8 +345,8 @@ export function transitionHandoff(
       occurredAt: nowIso,
     });
   });
-  transaction();
-  return getHandoff(db, handoffId);
+  transaction.immediate();
+  return getHandoff(db, handoffId, Date.now(), stallThresholdHours);
 }
 
 function invalidTransition(action: string, status: HandoffStatus): ApiError {

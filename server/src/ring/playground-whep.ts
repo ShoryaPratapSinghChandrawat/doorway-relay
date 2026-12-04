@@ -382,6 +382,7 @@ export class PlaygroundWhepRelay {
       }
       return consume(response);
     })();
+    operation.catch(() => undefined);
     const deadline = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
         timedOut = true;

@@ -66,6 +66,32 @@ A future real integration test requires (at minimum) a current documented and el
 - **Static-Only Hosting Constraint:** GitHub Pages provides static asset hosting over a CDN and cannot execute Node.js/Express processes or access SQLite databases.
 - **Showcase Architecture (`site/`):** A standalone, dependency-free static web showcase is placed in `site/` (plain semantic HTML5, CSS3, vanilla JavaScript). It features an interactive in-browser state-machine walkthrough running on in-memory synthetic fixture data with a persistent visible banner: *"Static preview with synthetic data — not the full application and not a live Ring connection"*.
 - **Workflow & Permissions:** Deployed exclusively via GitHub Actions (`.github/workflows/pages.yml`) using official actions (`actions/checkout`, `actions/configure-pages`, `actions/upload-pages-artifact`, `actions/deploy-pages`) with minimal permissions (`contents: read`, `pages: write`, `id-token: write`).
-- **Target URL:** `https://shoryapratapsinghchandrawat.github.io/doorway-relay/` (expected upon owner enabling Pages in repository settings).
+- **Separate Application CI:** Offline application verification runs independently in `.github/workflows/ci.yml` on Node 22 (`npm ci`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, SQLite migration smoke test, and `node scripts/secret-scan.mjs`) with zero Ring credentials.
+- **Target URL:** `https://shoryapratapsinghchandrawat.github.io/doorway-relay/` (static showcase only — not the live Express/SQLite backend).
 
-This readiness report does not authorize deployment, source publication, public HTTPS exposure, Ring account/app creation, a tunnel, or any paid resource.
+## Process-local vs persisted state and recovery (2026-12-04)
+
+- **Persisted in SQLite:** `users`, `sessions` (hashed session IDs + CSRF tokens), `source_events`, `handoffs`, `activity` (append-only), `webhook_receipts`, `ring_tokens` (AES-256-GCM encrypted), and `ring_link_state`.
+- **Process-local (memory only; lost on restart):** Playground device list and selected device (`PlaygroundDeviceSelection`), Playground status tracker (`PlaygroundStatusTracker`), single active WHEP session (`PlaygroundWhepRelay`, max 5 min TTL), and in-memory `express-rate-limit` counters.
+- **Environment-only:** `RING_ACCESS_TOKEN` stays in server `.env` and is never written to SQLite or sent to the browser.
+- **Single-process / single-workspace limit:** All authenticated users share one workspace, and SQLite + in-memory rate limits/WHEP/selection require a single local API process. Multi-instance deployments and shared network filesystems are unsupported.
+- **Backup, restore, and migration recovery:** Migrations are forward-only and transactional with upfront duplicate-version checks (no down-migrations). Online WAL-safe backup is available via `npm run db:backup -- <dest>` (or `npm run db:backup:prod -- <dest>` in production), which uses SQLite's backup API and validates `PRAGMA integrity_check` and `PRAGMA foreign_key_check`. Scheduled external backup shipping/retention is still the operator's responsibility. Store `TOKEN_ENCRYPTION_KEY` separately from database backups. See [`../server/migrations/README.md`](../server/migrations/README.md) and [`ENGINEERING_STATUS.md`](ENGINEERING_STATUS.md).
+
+## Railway single-instance container packaging (2026-12-04 update)
+
+The repository now includes a compiled server build and single-service container package ready for the owner to test on Railway:
+
+- **Build & start scripts:** `npm run build` typechecks server/client, compiles the Express API and CLI utilities to `server/dist/` (`server/tsconfig.build.json`, excluding tests), and builds the Vite client bundle to `dist/`. `npm start` executes `node server/dist/index.js`, which serves both `/api/*` and the built SPA (`dist/` with `no-cache` on `index.html`, `immutable` caching on `/assets/*`, SPA fallback for non-`/api` routes, and JSON `404` for unknown `/api/*` and missing `/assets/*`).
+- **Container & Railway config:** [`../Dockerfile`](../Dockerfile) (multi-stage `node:22.22.3-bookworm-slim`, installs `python3 make g++` only in the builder stage for `better-sqlite3`, prunes dev dependencies, runs via [`../scripts/docker-entrypoint.sh`](../scripts/docker-entrypoint.sh) + `gosu` so root-owned Railway volumes at `/data` become writable by non-root `node` while keeping PID 1 signal forwarding), [`../.dockerignore`](../.dockerignore), and [`../railway.json`](../railway.json) (`builder: DOCKERFILE`, `healthcheckPath: /api/health`, `healthcheckTimeout: 60`, `numReplicas: 1`).
+- **Required Railway setup:**
+  1. Connect the repository branch and deploy with Docker (auto-detected from `railway.json` / `Dockerfile`).
+  2. Attach a **Railway Volume** mounted at `/data` (keep **1 replica** — SQLite does not support multi-replica concurrent mounts).
+  3. Generate a Railway public domain (or set `WEB_ORIGIN=https://<your-custom-domain>`). When `WEB_ORIGIN` is omitted, `parseConfig` validates and derives `https://<RAILWAY_PUBLIC_DOMAIN>`.
+  4. Set required variables (generate each 64-hex value separately via `node -p "require('node:crypto').randomBytes(32).toString('hex')"`):
+     - `SESSION_SECRET` (64 hex chars / 32 bytes)
+     - `TOKEN_ENCRYPTION_KEY` (64 hex chars / 32 bytes)
+  5. Container defaults already set in `Dockerfile`: `NODE_ENV=production`, `HOST=0.0.0.0`, `TRUST_PROXY=1`, `DATABASE_PATH=/data/doorway-relay.sqlite`. Railway injects `PORT` dynamically.
+  6. Startup diagnostics list **all** missing or invalid production variables in a single message (never printing secret values).
+  7. After startup, open the HTTPS URL and use **Create an account** once to register the workspace coordinator (12+ char password). Public registration immediately closes afterward (`403 registration_closed`).
+- **Explicit caveats kept intact:** Do **not** set `RING_SIMULATOR_HMAC_KEY` or `RING_TOKEN_EXCHANGE_ROUTE_ENABLED=true` in production (rejected at startup). Playground History Sync (`POST /api/ring/playground/sync`) remains fail-closed (`409`) pending a real reviewed `ring:probe` report. Live Ring API behavior and real browser WHEP video/watermark rendering remain unverified until exercised by the owner with authorized credentials.
+- **Online backup command inside Railway container shell:** `npm run db:backup:prod -- /data/doorway-relay-backup.sqlite` (download/store off-volume and keep `TOKEN_ENCRYPTION_KEY` separate).

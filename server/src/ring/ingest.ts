@@ -49,5 +49,5 @@ export function ingestWebhookEvent(
         receivedAt, normalizedEvent.summary, persistedAt);
     return { status: 'accepted', eventId };
   });
-  return transaction();
+  return transaction.immediate();
 }

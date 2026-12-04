@@ -189,7 +189,7 @@ export function IntegrationPage() {
             <div className="integration-fact"><span>Ring app credentials</span><strong>{status.credentialsConfigured ? 'Present · not proof of connection' : 'Not configured'}</strong></div>
             <div className="integration-fact"><span>Server-side API token</span><strong>{status.apiTokenAvailable ? 'Available · not yet proven' : 'Not available'}</strong></div>
             <div className="integration-fact"><span>Partner linking</span><strong>{status.linked ? 'Completed in app' : 'Not confirmed'}</strong></div>
-            <div className="integration-fact"><span>Ring event source label</span><strong>{status.credentialsConfigured ? `${status.eventSource === 'ring_live' ? 'Live' : 'Playground'} source selected · unverified` : 'No Ring signing key configured'}</strong></div>
+            <div className="integration-fact"><span>Ring event source label</span><strong>{status.eventSource ? `${status.eventSource === 'ring_live' ? 'Live' : 'Playground'} source selected · unverified` : 'Not configured'}</strong></div>
           </div>
           <div className="integration-events">
             <div className="integration-event-row"><span>Last verified Ring-key webhook</span><strong>{status.lastSignedEventAt ? <><ProvenanceBadge provenance={status.lastSignedEventSource ?? 'ring_live'} /> · {formatDate(status.lastSignedEventAt, true)}</> : 'None recorded'}</strong></div>

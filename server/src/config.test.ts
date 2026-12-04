@@ -90,4 +90,44 @@ describe('environment config validation', () => {
     expect(() => parseConfig({ ...base, RING_TOKEN_EXCHANGE_ROUTE_ENABLED: 'true' }))
       .toThrow('must remain false in production');
   });
+
+  it('validates TRUST_PROXY hop counts, supports RAILWAY_PUBLIC_DOMAIN fallback, and aggregates production errors', () => {
+    const base = {
+      NODE_ENV: 'production',
+      SESSION_SECRET: session,
+      TOKEN_ENCRYPTION_KEY: 'b'.repeat(64),
+      DATABASE_PATH: '/data/doorway-relay.sqlite',
+    };
+    expect(parseConfig({ SESSION_SECRET: session }).trustProxy).toBe(0);
+    expect(parseConfig({ SESSION_SECRET: session, TRUST_PROXY: '' }).trustProxy).toBe(0);
+    expect(parseConfig({ SESSION_SECRET: session, TRUST_PROXY: '1' }).trustProxy).toBe(1);
+    expect(() => parseConfig({ SESSION_SECRET: session, TRUST_PROXY: 'true' })).toThrow('TRUST_PROXY');
+    expect(() => parseConfig({ SESSION_SECRET: session, TRUST_PROXY: '-1' })).toThrow('TRUST_PROXY');
+    expect(() => parseConfig({ SESSION_SECRET: session, TRUST_PROXY: '6' })).toThrow('TRUST_PROXY');
+
+    expect(parseConfig({ ...base, RAILWAY_PUBLIC_DOMAIN: 'Doorway-App.up.railway.app' }).webOrigin)
+      .toBe('https://doorway-app.up.railway.app');
+    expect(parseConfig({ ...base, WEB_ORIGIN: '', RAILWAY_PUBLIC_DOMAIN: 'doorway-app.up.railway.app' }).webOrigin)
+      .toBe('https://doorway-app.up.railway.app');
+    expect(parseConfig({
+      ...base,
+      WEB_ORIGIN: 'https://custom.example.test',
+      RAILWAY_PUBLIC_DOMAIN: 'doorway-app.up.railway.app',
+    }).webOrigin).toBe('https://custom.example.test');
+    expect(() => parseConfig({ ...base, RAILWAY_PUBLIC_DOMAIN: 'https://bad.up.railway.app/path' }))
+      .toThrow('RAILWAY_PUBLIC_DOMAIN is not a valid hostname');
+
+    let combinedError = '';
+    try {
+      parseConfig({ NODE_ENV: 'production', SESSION_SECRET: 'z'.repeat(32) });
+    } catch (error) {
+      combinedError = error instanceof Error ? error.message : String(error);
+    }
+    expect(combinedError).toContain('WEB_ORIGIN must use HTTPS');
+    expect(combinedError).toContain('SESSION_SECRET must be 64 hexadecimal');
+    expect(combinedError).toContain('DATABASE_PATH must be an absolute path');
+    expect(combinedError).toContain('TOKEN_ENCRYPTION_KEY must be configured');
+    expect(combinedError).toContain('randomBytes(32)');
+    expect(combinedError).not.toContain('z'.repeat(32));
+  });
 });

@@ -9,6 +9,7 @@ export function makeTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     nodeEnv: 'test',
     host: '127.0.0.1',
     port: 3001,
+    trustProxy: 0,
     webOrigin: 'http://localhost:5173',
     sessionSecret: 's'.repeat(64),
     tokenEncryptionKey: 'a'.repeat(64),

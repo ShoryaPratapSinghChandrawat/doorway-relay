@@ -275,4 +275,47 @@ describe('Ring webhook receiver', () => {
     expect((db.prepare('SELECT COUNT(*) AS count FROM webhook_receipts').get() as { count: number }).count).toBe(0);
     expect((db.prepare('SELECT last_signed_event_at FROM ring_link_state').get() as { last_signed_event_at: string | null }).last_signed_event_at).toBeNull();
   });
+
+  it('deduplicates concurrent identical webhook retries and distinct request IDs with the same event ID', async () => {
+    const { app, config } = createServer();
+    const raw = signedBody(fixture({ requestId: '123e4567-e89b-42d3-a456-426614174030', eventId: 'concurrent-evt-1' }));
+    const sig = signature(raw, config.simulatorHmacKey!);
+    const sameRequestResponses = await Promise.all([
+      request(app).post('/api/ring/webhook').set('content-type', 'application/json').set('x-signature', sig).send(raw.toString('utf8')),
+      request(app).post('/api/ring/webhook').set('content-type', 'application/json').set('x-signature', sig).send(raw.toString('utf8')),
+    ]);
+    expect(sameRequestResponses.map((r) => r.body.status).sort()).toEqual(['accepted', 'duplicate']);
+    expect((db!.prepare('SELECT COUNT(*) AS count FROM webhook_receipts').get() as { count: number }).count).toBe(1);
+    expect((db!.prepare('SELECT COUNT(*) AS count FROM source_events').get() as { count: number }).count).toBe(1);
+
+    const rawA = signedBody(fixture({ requestId: '123e4567-e89b-42d3-a456-426614174031', eventId: 'concurrent-evt-2' }));
+    const rawB = signedBody(fixture({ requestId: '123e4567-e89b-42d3-a456-426614174032', eventId: 'concurrent-evt-2' }));
+    const sameEventResponses = await Promise.all([
+      request(app).post('/api/ring/webhook').set('content-type', 'application/json')
+        .set('x-signature', signature(rawA, config.simulatorHmacKey!)).send(rawA.toString('utf8')),
+      request(app).post('/api/ring/webhook').set('content-type', 'application/json')
+        .set('x-signature', signature(rawB, config.simulatorHmacKey!)).send(rawB.toString('utf8')),
+    ]);
+    expect(sameEventResponses.map((r) => r.body.status).sort()).toEqual(['accepted', 'duplicate']);
+    expect((db!.prepare('SELECT COUNT(*) AS count FROM webhook_receipts').get() as { count: number }).count).toBe(3);
+    expect((db!.prepare('SELECT COUNT(*) AS count FROM source_events').get() as { count: number }).count).toBe(2);
+  });
+
+  it('rejects oversized webhook bodies with 413 and non-JSON content types with 415', async () => {
+    const { app, config } = createServer();
+    const wrongType = await request(app).post('/api/ring/webhook')
+      .set('content-type', 'text/plain')
+      .set('x-signature', signature(Buffer.from('plain'), config.simulatorHmacKey!))
+      .send('plain');
+    expect(wrongType.status).toBe(415);
+    expect(wrongType.body.error.code).toBe('content_type_required');
+
+    const huge = Buffer.from(JSON.stringify({ padding: 'x'.repeat(260 * 1024) }), 'utf8');
+    const oversized = await request(app).post('/api/ring/webhook')
+      .set('content-type', 'application/json')
+      .set('x-signature', signature(huge, config.simulatorHmacKey!))
+      .send(huge.toString('utf8'));
+    expect(oversized.status).toBe(413);
+    expect(oversized.body.error.code).toBe('payload_too_large');
+  });
 });

@@ -40,3 +40,18 @@ See [`ARCHITECTURE.md`](ARCHITECTURE.md), [`API.md`](API.md), and [`RING_INTEGRA
 ## Safe defaults
 
 Keep `RING_TOKEN_EXCHANGE_ROUTE_ENABLED=false` and `RING_HISTORY_POLLING_ENABLED=false`; the legacy poller cannot run for `ring_playground`. Keep Playground tokens server-side in the ignored `.env`; use a generated session secret and token-encryption key; do not expose the loopback development server. The current Playground history Sync route is fail-closed until a real redacted probe report is reviewed. Any public HTTPS endpoint, tunnel, deployment, or live Ring test requires separate explicit authorization and a reviewed endpoint/security plan.
+
+## 2026-12-04 security hardening update
+
+- **Fetch Metadata without `Origin`:** `requireTrustedOrigin` (`server/src/api/middleware.ts`) now rejects `Sec-Fetch-Site: cross-site` even when the `Origin` header is absent (previously skipped early on missing `Origin`). Covered by regression test in `server/src/app.test.ts`.
+- **OAuth response size caps:** `RingOAuthService` (`server/src/ring/oauth.ts`) now enforces a 2 MB cap (advertised `content-length` and streamed body) on both token-exchange/refresh and `/v1/users/me` profile JSON responses and discards error response bodies, matching `RingPartnerClient` and `RingPlaygroundClient`.
+- **Vite dev-server loopback default:** `client/vite.config.ts` was restored to bind `127.0.0.1` by default (`VITE_HOST` opt-in) with no hardcoded `.e2b.app` host allowlist (`VITE_ALLOWED_HOSTS` opt-in).
+- **WHEP promise cleanup & UI ICE copy:** `PlaygroundWhepRelay.request` suppresses late abort rejections after a timeout/cancel race; `PlaygroundLiveView.tsx` now explicitly states that host candidates or mDNS/network identifiers may appear in the SDP offer relayed via the server to Ring without candidate filtering.
+- **Additional regression tests & lockfile advisories:** Added tests covering production `Secure` session cookie attributes, hashed storage, session rotation/logout, disabled-user revocation, login rate limits (`429`), request size limits (`413`/`415`), strict unknown-field validation, SQL `LIKE` wildcard/injection escaping, concurrent claim/classify/ignore/webhook writes, partial upstream failure redaction, and generic 500 redaction. Resolved 13 baseline `npm audit` advisories (1 critical, 3 high, 9 moderate) via semver-compatible `package-lock.json` updates (`0` remaining as of 2026-12-04).
+- **Additional hardening (2026-12-04 Railway packaging pass):**
+  - `POST /api/auth/login` now runs a dummy `scrypt` verification when an email is not found, eliminating the unknown-email timing shortcut.
+  - Added `ringApiLimiter` (`30 req/min`) to authenticated Ring upstream endpoints (`GET /api/ring/playground/devices`, `POST /api/ring/playground/verify`, `POST /api/ring/check`, `POST /api/ring/account-link`).
+  - Added bounded integer `TRUST_PROXY` (`0`–`5`, default `0`; `1` in `Dockerfile` for Railway's single reverse proxy hop) — rejects permissive `'true'` values to prevent client IP spoofing in rate limiters.
+  - Added periodic hourly cleanup of expired rows in `sessions` (`server/src/index.ts`).
+  - Non-root container execution via `gosu node` in `scripts/docker-entrypoint.sh` after ensuring the mounted SQLite volume directory is writable.
+  - This remains a source-level review, **not** a penetration test or security certification.

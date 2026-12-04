@@ -14,11 +14,11 @@ export function attachSession(db: Db, config: AppConfig): RequestHandler {
 
 export function requireTrustedOrigin(config: AppConfig): RequestHandler {
   return (request, _response, next) => {
-    const origin = request.header('origin');
-    if (!origin) return next();
     if (request.header('sec-fetch-site') === 'cross-site') {
       return next(new ApiError(403, 'origin_rejected', 'This request origin is not allowed.'));
     }
+    const origin = request.header('origin');
+    if (!origin) return next();
     let url: URL;
     try {
       url = new URL(origin);
