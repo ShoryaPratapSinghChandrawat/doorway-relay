@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from './auth';
 import { AppRouter } from './App';
+import { ApiError, apiGet } from './api';
 import { ProvenanceBadge } from './components/ProvenanceBadge';
 
 const demoUser = { id: 'user-demo', email: 'demo@example.invalid', displayName: 'Demo Coordinator', isDemo: true };
@@ -18,7 +19,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mockApi(user: typeof demoUser | null, registrationOpen = user === null, playgroundStatus?: unknown) {
+function mockApi(
+  user: typeof demoUser | null,
+  registrationOpen = user === null,
+  playgroundStatus?: unknown,
+  ringStatusOverrides?: Record<string, unknown>,
+) {
   const paths: string[] = [];
   const fetchMock = vi.fn(async (request: RequestInfo | URL) => {
     const path = typeof request === 'string' ? request : request.toString();
@@ -33,7 +39,8 @@ function mockApi(user: typeof demoUser | null, registrationOpen = user === null,
       state: 'not_connected', connected: false, credentialsConfigured: false, apiTokenAvailable: false,
       linked: false, lastSignedEventAt: null, lastSignedEventSource: null, lastSimulatedEventAt: null,
       lastApiSuccessAt: null, lastApiSuccessKind: null, lastRefreshAt: null, refreshFailing: false,
-      refreshError: null, simulatorConfigured: false, eventSource: 'ring_live', note: 'No verified Ring evidence.',
+      refreshError: null, simulatorConfigured: false, eventSource: null, note: 'No verified Ring evidence.',
+      ...ringStatusOverrides,
     };
     else if (path === '/api/ring/playground/status') body = playgroundStatus ?? {
       state: 'no_token', tokenPresent: false, source: null, lastSuccessfulCallAt: null, lastDeviceSummary: null, errorCode: null,
@@ -183,5 +190,67 @@ describe('application routes and authenticated shell', () => {
     await user.keyboard('{Escape}');
     await waitFor(() => expect(menuButton).toHaveAttribute('aria-expanded', 'false'));
     expect(menuButton).toHaveFocus();
+  });
+
+  it('shows the configured Playground event source even without OAuth credentials and discloses ICE candidate metadata', async () => {
+    mockApi(
+      demoUser,
+      false,
+      {
+        state: 'token_present_unverified', tokenPresent: true, source: 'ring_playground',
+        lastSuccessfulCallAt: null, lastDeviceSummary: null, errorCode: null,
+        historyShapeVerified: false, historySyncAvailable: false,
+        historySyncDisabledReason: 'Run npm run ring:probe first.',
+        devices: [], shapeUnrecognized: true, selectedDeviceId: null,
+      },
+      {
+        state: 'credentials_configured',
+        credentialsConfigured: false,
+        apiTokenAvailable: true,
+        eventSource: 'ring_playground',
+      },
+    );
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findByRole('heading', { name: 'Keep the next step in view.' });
+    await user.click(screen.getByRole('link', { name: 'Integrations' }));
+
+    expect(await screen.findByText('Playground source selected · unverified')).toBeInTheDocument();
+    expect(screen.getByText(/mDNS\/network identifiers/i)).toBeInTheDocument();
+  });
+
+  it('converts malformed JSON responses into a structured ApiError instead of a raw SyntaxError', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: false,
+      status: 502,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => { throw new SyntaxError('Unexpected token <'); },
+    } as unknown as Response)));
+
+    await expect(apiGet('/api/overview')).rejects.toSatisfy(
+      (error: unknown) => error instanceof ApiError && error.status === 502 && error.code === 'request_failed',
+    );
+  });
+
+  it('surfaces authentication failure on invalid credentials and keeps user signed out', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (request: RequestInfo | URL) => {
+      const path = typeof request === 'string' ? request : request.toString();
+      if (path === '/api/auth/me') {
+        return new Response(JSON.stringify({ user: null, registrationOpen: false }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (path === '/api/auth/csrf') {
+        return new Response(JSON.stringify({ csrfToken: 'test-csrf' }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (path === '/api/auth/login') {
+        return new Response(JSON.stringify({ error: { code: 'credentials_invalid', message: 'Email or password was not recognized.' } }), { status: 401, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } });
+    }));
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findByRole('heading', { name: 'Welcome back' });
+    await user.type(screen.getByLabelText('Password'), 'wrong-password-123');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Email or password was not recognized.');
   });
 });
